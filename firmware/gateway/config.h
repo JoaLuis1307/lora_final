@@ -84,8 +84,13 @@
 #define LED_AZUL1           3   // Estado del sistema (ON/OFF)
 #define LED_AZUL2           5   // Actividad LoRa Radio
 
-// Web Server
-#define WEB_PORT            80
+// Web Server & AAA Security
+#define WEB_PORT               80
+#define WEB_ADMIN_USER         "Luis"
+#define WEB_ADMIN_PASS         "130798UNSA"
+#define WEB_SESSION_TIMEOUT_MS 1800000UL  // 30 minutos de sesion activa
+#define WEB_MAX_LOGIN_ATTEMPTS 5          // Bloqueo temporal tras 5 intentos fallidos
+#define WEB_LOCKOUT_MS         30000UL    // 30 segundos de bloqueo anti fuerza bruta
 
 // Gestion de Nodos (maximo permitido en whitelist)
 #define MAX_ALLOWED_NODES   16

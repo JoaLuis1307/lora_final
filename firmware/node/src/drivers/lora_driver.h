@@ -9,8 +9,14 @@ extern float lora_last_snr;
 extern float lora_noise_floor;
 extern unsigned long lora_tx_count;
 extern unsigned long lora_rx_count;
+extern int lora_curr_sf;
+extern long lora_curr_bw;
+extern int lora_curr_cr;
+extern int lora_curr_txp;
+extern uint8_t lora_curr_sync;
 
 void lora_init(float freq_hz);
+void lora_reconfigure(float freq_hz, int sf, long bw_hz, int cr, int txp, uint8_t sync);
 bool lora_send(const String& data);
 bool lora_send_with_retries(const String& data, int max_retries = 3);
 int lora_available();

@@ -686,6 +686,7 @@ El Gateway puede gestionarse de dos formas:
 | `POST` | `/api/reboot` | Reinicia el gateway en 1 segundo. |
 | `POST` | `/api/reset` | Limpia la NVS a valores por defecto. |
 | `POST` | `/api/ap_exit` | Desactiva el punto de acceso y vuelve a modo estación. |
+| `POST` | `/api/ota` | Recibe un binario compilado (`.bin`) multipart y flashea el ESP32-S3 por WiFi. |
 
 ---
 
@@ -738,6 +739,7 @@ En condiciones normales de funcionamiento el nodo mantiene su interfaz WiFi comp
 | `POST` | `/api/reboot` | Reinicia el microcontrolador ESP32. |
 | `POST` | `/api/reset` | Restaura valores predeterminados de fábrica. |
 | `POST` | `/api/exit_ap` | Apaga WiFi y regresa al ciclo LoRa de bajo consumo. |
+| `POST` | `/api/ota` | Recibe un binario compilado (`.bin`) multipart y actualiza el firmware del nodo por WiFi. |
 
 ---
 
@@ -752,6 +754,24 @@ En condiciones normales de funcionamiento el nodo mantiene su interfaz WiFi comp
 | **Salir del modo web** | Mantener pulsado botón (GPIO 4) por 3 segundos | Mantener pulsado botón (GPIO 4) por 3 segundos |
 | **Ajustes principales** | WiFi local, Broker MQTT, ID Gateway, Whitelist de nodos | Node ID, Intervalo de envío, Máscara de sensores, Deep Sleep |
 | **Frecuencia LoRa** | `433 MHz` (Rango: 410 - 525 MHz) | `433 MHz` (Rango: 410 - 525 MHz) |
+
+---
+
+### 11.4 Actualización Inalámbrica de Firmware (Web OTA y ArduinoOTA)
+
+Una vez cargado este firmware por primera vez mediante cable USB, tanto el **Gateway ESP32-S3** como el **Nodo ESP32** pueden actualizarse de forma 100% inalámbrica por WiFi mediante dos métodos:
+
+#### Método A: Desde el Navegador Web (`Herramientas -> Actualización OTA`)
+1. En **Arduino IDE**, abre `gateway.ino` o `node.ino` y ve al menú **Programa -> Exportar binarios compilados** (*Sketch -> Export Compiled Binary*, o `Ctrl+Alt+S`).
+2. Esto generará una carpeta `build/` junto al sketch con el archivo **`gateway.ino.bin`** (o **`node.ino.bin`**). *(Nota: sube únicamente el archivo `.ino.bin`, no el `.bootloader.bin` ni `.merged.bin`)*.
+3. Abre en el navegador la IP del dispositivo (ej. `http://192.168.100.47` en modo STA o `http://192.168.4.1` en modo AP) y entra a la pestaña **Herramientas**.
+4. En la tarjeta **"Actualización de Firmware Inalámbrica (OTA)"**, selecciona el archivo `.bin` y haz clic en **"Subir y Actualizar Firmware"**.
+5. La barra de progreso mostrará el avance de `0%` a `100%`, escribirá la nueva imagen en la partición OTA de la memoria Flash (`<Update.h>`) y reiniciará el ESP32 automáticamente con el nuevo firmware.
+
+#### Método B: Directo desde Arduino IDE por Puerto de Red (`ArduinoOTA`)
+1. Asegúrate de que tu PC esté en la misma red WiFi que el Gateway (ej. `192.168.100.47`) o conectada al AP del Nodo (`IoT-Node-Config`).
+2. En **Arduino IDE**, ve a **Herramientas -> Puerto**: aparecerá bajo *Puertos de red* el dispositivo **`gateway_01 at 192.168.100.47`** (o **`N4 at 192.168.4.1`**).
+3. Selecciónalo y pulsa el botón normal **Subir (Upload)** sin conectar ningún cable USB.
 
 ---
 
@@ -976,7 +996,7 @@ Para compilar y cargar el firmware sin advertencias ni fallos de enlace, se debe
 * **Ajustes de Herramientas:**
   - **USB CDC On Boot:** `Enabled` *(Crucial en ESP32-S3 para no perder la salida por Serial)*.
   - **Flash Size:** `4MB` (o el tamaño de la placa utilizada: `8MB` / `16MB`).
-  - **Partition Scheme:** `Huge APP (3MB No OTA/1MB SPIFFS)` o `Default 4MB with spiffs`.
+  - **Partition Scheme:** `Default 4MB with spiffs (1.2MB APP/1.5MB SPIFFS)` o `Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)` *(Importante: debe ser un esquema **con OTA** para que funcione la actualización inalámbrica)*.
   - **PSRAM:** `OPI PSRAM` (si el módulo dispone de memoria externa) o `Disabled`.
   - **Upload Speed:** `921600` (o `115200` en cables de baja calidad).
 

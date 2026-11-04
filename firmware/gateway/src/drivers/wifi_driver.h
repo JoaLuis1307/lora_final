@@ -13,6 +13,7 @@ bool wifi_handle_confirm();
 bool wifi_is_connected();
 bool wifi_is_ap_active();
 int wifi_ap_client_count();
+void wifi_ap_enter();
 void wifi_ap_exit();
 String wifi_get_ip();
 String wifi_get_mode_str();

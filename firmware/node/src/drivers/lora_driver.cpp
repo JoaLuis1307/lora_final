@@ -8,6 +8,42 @@ float lora_noise_floor = 0;
 unsigned long lora_tx_count = 0;
 unsigned long lora_rx_count = 0;
 
+int lora_curr_sf = LORA_SPREADING_FACTOR;
+long lora_curr_bw = LORA_BANDWIDTH_HZ;
+int lora_curr_cr = LORA_CODING_RATE;
+int lora_curr_txp = LORA_TX_POWER_DBM;
+uint8_t lora_curr_sync = LORA_SYNC_WORD;
+
+static void lora_apply_config() {
+  LoRa.setSpreadingFactor(constrain(lora_curr_sf, 7, 12));
+  LoRa.setSignalBandwidth(lora_curr_bw);
+  LoRa.setCodingRate4(constrain(lora_curr_cr, 5, 8));
+  LoRa.setTxPower(constrain(lora_curr_txp, 2, 20)); // SX1278 PA_BOOST
+  LoRa.setSyncWord(lora_curr_sync);
+  LoRa.setPreambleLength(LORA_PREAMBLE_LENGTH);
+  LoRa.enableCrc(); // CRC de radio ademas del CRC-8 de aplicacion
+}
+
+void lora_reconfigure(float freq_hz, int sf, long bw_hz, int cr, int txp, uint8_t sync) {
+  if (sf >= 7 && sf <= 12) lora_curr_sf = sf;
+  if (bw_hz == 62500 || bw_hz == 125000 || bw_hz == 250000 || bw_hz == 500000) lora_curr_bw = bw_hz;
+  if (cr >= 5 && cr <= 8) lora_curr_cr = cr;
+  if (txp >= 2 && txp <= 20) lora_curr_txp = txp;
+  if (sync > 0) lora_curr_sync = sync;
+
+  if (lora_ready) {
+    LoRa.idle();
+    if (freq_hz >= (float)LORA_FREQ_MIN_MHZ * 1000000.0f &&
+        freq_hz <= (float)LORA_FREQ_MAX_MHZ * 1000000.0f) {
+      LoRa.setFrequency((long)freq_hz);
+    }
+    lora_apply_config();
+    LoRa.receive();
+    Serial.printf("Nodo LoRa PHY reconfigurado -> %.1f MHz | SF%d | BW %ld kHz | CR 4/%d | TX %d dBm | Sync 0x%02X\n",
+                  freq_hz / 1000000.0f, lora_curr_sf, lora_curr_bw / 1000, lora_curr_cr, lora_curr_txp, lora_curr_sync);
+  }
+}
+
 void lora_init(float freq_hz) {
   // El SX1278 cubre 137-525 MHz; el modulo de 433 MHz se usa en 410-525 MHz.
   if (freq_hz < (float)LORA_FREQ_MIN_MHZ * 1000000.0f ||
@@ -21,13 +57,7 @@ void lora_init(float freq_hz) {
 
   lora_ready = LoRa.begin(freq_hz);
   if (lora_ready) {
-    LoRa.setSpreadingFactor(LORA_SPREADING_FACTOR);
-    LoRa.setSignalBandwidth(LORA_BANDWIDTH_HZ);
-    LoRa.setCodingRate4(LORA_CODING_RATE);
-    LoRa.setTxPower(constrain(LORA_TX_POWER_DBM, 2, 17)); // SX1278 PA_BOOST
-    LoRa.setSyncWord(LORA_SYNC_WORD);
-    LoRa.setPreambleLength(LORA_PREAMBLE_LENGTH);
-    LoRa.enableCrc(); // CRC de radio ademas del CRC-8 de aplicacion
+    lora_apply_config();
     LoRa.receive(); // quedar a la escucha de comandos/ACK del gateway
     Serial.print("LoRa OK @ ");
     Serial.print(freq_hz / 1000000.0f, 3);
@@ -38,16 +68,18 @@ void lora_init(float freq_hz) {
 }
 
 float lora_read_noise() {
-  if (!lora_ready) return -127;
-  LoRa.receive();
-  delayMicroseconds(500);
+  if (!lora_ready) return -120.0f;
+  // RegRssiValue (0x1B en modo LoRa): RSSI instantaneo de canal LF (433 MHz)
+  SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
   digitalWrite(LORA_CS, LOW);
-  SPI.transfer(0x1A & 0x7F);
-  uint8_t raw = SPI.transfer(0);
+  SPI.transfer(0x1B & 0x7F);
+  uint8_t raw = SPI.transfer(0x00);
   digitalWrite(LORA_CS, HIGH);
-  // No dejar la radio en idle: volver a RX para no perder comandos.
-  LoRa.receive();
-  return -164.0 + raw;
+  SPI.endTransaction();
+  if (raw == 0) return -118.0f;
+  float dbm = -164.0f + (float)raw;
+  if (dbm < -140.0f || dbm > -30.0f) return -115.0f;
+  return dbm;
 }
 
 bool lora_send(const String& data) {

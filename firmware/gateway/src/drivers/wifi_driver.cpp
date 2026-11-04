@@ -20,10 +20,21 @@ static bool confirm_mode = false;
 static unsigned long confirm_timer = 0;
 
 void wifi_init() {
-  // Verificar si se pidio modo AP por reinicio
+  // Leer configuracion guardada en NVS ("gw")
   prefs.begin("gw", true);
   bool ap_requested = prefs.getBool("ap_request", false);
+  String saved_ssid = prefs.getString("w_ssid", WIFI_SSID);
+  String saved_pass = prefs.getString("w_pass", WIFI_PASSWORD);
+  String saved_ap_ssid = prefs.getString("ap_ssid", AP_SSID);
+  String saved_ap_pass = prefs.getString("ap_pass", AP_PASSWORD);
+  int saved_ap_ch = prefs.getInt("ap_ch", AP_CHANNEL);
+  int saved_ap_max = prefs.getInt("ap_max", AP_MAX_CONN);
   prefs.end();
+
+  if (saved_ap_ch < 1 || saved_ap_ch > 13) saved_ap_ch = AP_CHANNEL;
+  if (saved_ap_max < 1 || saved_ap_max > 8) saved_ap_max = AP_MAX_CONN;
+  if (saved_ap_ssid.length() == 0) saved_ap_ssid = AP_SSID;
+  if (saved_ap_pass.length() < 8) saved_ap_pass = AP_PASSWORD;
 
   if (ap_requested) {
     // Borrar flag y entrar en modo AP
@@ -32,27 +43,54 @@ void wifi_init() {
     prefs.end();
 
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(AP_SSID, AP_PASSWORD, AP_CHANNEL, 0, AP_MAX_CONN);
+    WiFi.softAP(saved_ap_ssid.c_str(), saved_ap_pass.c_str(), saved_ap_ch, 0, saved_ap_max);
     ap_active = true;
     ip_addr = WiFi.softAPIP().toString();
     dns_server.start(53, "*", WiFi.softAPIP());
     Serial.println("MODO AP por peticion del usuario");
-    Serial.print("WiFi: ");
-    Serial.println(AP_SSID);
+    Serial.print("WiFi AP SSID: ");
+    Serial.println(saved_ap_ssid);
     Serial.print("IP: ");
     Serial.println(WiFi.softAPIP());
     Serial.println("DNS: gateway.lora -> " + ip_addr);
     return;
   }
 
+  if (saved_ssid.length() == 0) saved_ssid = WIFI_SSID;
+  if (saved_pass.length() == 0) saved_pass = WIFI_PASSWORD;
+
   // Modo normal: STA
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("Conectando WiFi STA a: ");
+  Serial.println(saved_ssid);
+  WiFi.begin(saved_ssid.c_str(), saved_pass.c_str());
 
   unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) {
     delay(500);
     Serial.print(".");
+  }
+
+  // Si fallo con las credenciales de NVS y son distintas a las de config.h,
+  // probar respaldo de config.h y actualizar NVS si conecta.
+  if (WiFi.status() != WL_CONNECTED &&
+      (saved_ssid != String(WIFI_SSID) || saved_pass != String(WIFI_PASSWORD))) {
+    Serial.print("\nReintentando con credenciales por defecto config.h: ");
+    Serial.println(WIFI_SSID);
+    WiFi.disconnect();
+    delay(100);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < 12000) {
+      delay(500);
+      Serial.print(".");
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+      prefs.begin("gw", false);
+      prefs.putString("w_ssid", WIFI_SSID);
+      prefs.putString("w_pass", WIFI_PASSWORD);
+      prefs.end();
+    }
   }
 
   if (WiFi.status() == WL_CONNECTED) {
@@ -228,11 +266,22 @@ bool wifi_is_connected() {
 }
 
 void wifi_reconnect() {
-  if (WiFi.status() == WL_CONNECTED) return;
-  Serial.println("WiFi reconectando...");
+  prefs.begin("gw", true);
+  String saved_ssid = prefs.getString("w_ssid", WIFI_SSID);
+  String saved_pass = prefs.getString("w_pass", WIFI_PASSWORD);
+  prefs.end();
+
+  if (saved_ssid.length() == 0) saved_ssid = WIFI_SSID;
+  if (saved_pass.length() == 0) saved_pass = WIFI_PASSWORD;
+
+  Serial.println("WiFi reconectando a " + saved_ssid + "...");
   WiFi.disconnect();
   delay(100);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(saved_ssid.c_str(), saved_pass.c_str());
+}
+
+void wifi_ap_enter() {
+  request_ap_mode();
 }
 
 bool wifi_is_ap_active() {
@@ -255,7 +304,7 @@ void wifi_ap_exit() {
 
 String wifi_get_ip() {
   if (ap_active) return WiFi.softAPIP().toString();
-  if (sta_connected && WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
+  if (WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
   return "0.0.0.0";
 }
 

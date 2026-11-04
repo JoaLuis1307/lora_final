@@ -220,13 +220,21 @@ void app_loop() {
   bool current_wifi = wifi_is_connected();
   if (current_wifi != state.wifi) {
     state.wifi = current_wifi;
-    if (!state.wifi) {
+    if (state.wifi) {
+      led_rojo_off();
+      Serial.print("WiFi recuperado! IP: ");
+      Serial.println(WiFi.localIP());
+    } else {
+      led_rojo_on();
       wifi_reconnect();
-      state.wifi = wifi_is_connected();
     }
-    // LED Rojo: ERROR si no hay WiFi
-    if (state.wifi) led_rojo_off(); else led_rojo_on();
     display_show_status(state.wifi, state.mqtt, state.lora);
+  } else if (!state.wifi) {
+    static unsigned long last_wifi_retry = 0;
+    if (millis() - last_wifi_retry > 15000) {
+      last_wifi_retry = millis();
+      wifi_reconnect();
+    }
   }
 
   if (state.wifi) {

@@ -4,19 +4,47 @@
 bool lora_alive = false;
 int lora_last_rssi = 0;
 float lora_last_snr = 0;
+unsigned long lora_tx_count = 0;
+
+int lora_curr_sf = LORA_SPREADING_FACTOR;
+long lora_curr_bw = LORA_BANDWIDTH_HZ;
+int lora_curr_cr = LORA_CODING_RATE;
+int lora_curr_txp = LORA_TX_POWER_DBM;
+uint8_t lora_curr_sync = LORA_SYNC_WORD;
 
 static float lora_freq_hz = LORA_FREQ;
 
 // Aplica los parametros de radio comunes. Se usa tanto en el arranque como
-// cada vez que el SX1278 se recupera, para no quedarnos con valores por defecto.
+// cada vez que el SX1278 se recupera o se reconfigura desde la interfaz web.
 static void lora_apply_config() {
-  LoRa.setSpreadingFactor(LORA_SPREADING_FACTOR);
-  LoRa.setSignalBandwidth(LORA_BANDWIDTH_HZ);
-  LoRa.setCodingRate4(LORA_CODING_RATE);
-  LoRa.setTxPower(constrain(LORA_TX_POWER_DBM, 2, 17)); // SX1278 PA_BOOST
-  LoRa.setSyncWord(LORA_SYNC_WORD);
+  LoRa.setSpreadingFactor(constrain(lora_curr_sf, 7, 12));
+  LoRa.setSignalBandwidth(lora_curr_bw);
+  LoRa.setCodingRate4(constrain(lora_curr_cr, 5, 8));
+  LoRa.setTxPower(constrain(lora_curr_txp, 2, 20)); // SX1278 PA_BOOST
+  LoRa.setSyncWord(lora_curr_sync);
   LoRa.setPreambleLength(LORA_PREAMBLE_LENGTH);
   LoRa.enableCrc(); // CRC de radio ademas del CRC-8 de aplicacion
+}
+
+void lora_reconfigure(float freq_hz, int sf, long bw_hz, int cr, int txp, uint8_t sync) {
+  if (freq_hz >= (float)LORA_FREQ_MIN_MHZ * 1000000.0f &&
+      freq_hz <= (float)LORA_FREQ_MAX_MHZ * 1000000.0f) {
+    lora_freq_hz = freq_hz;
+  }
+  if (sf >= 7 && sf <= 12) lora_curr_sf = sf;
+  if (bw_hz == 62500 || bw_hz == 125000 || bw_hz == 250000 || bw_hz == 500000) lora_curr_bw = bw_hz;
+  if (cr >= 5 && cr <= 8) lora_curr_cr = cr;
+  if (txp >= 2 && txp <= 20) lora_curr_txp = txp;
+  if (sync > 0) lora_curr_sync = sync;
+
+  if (lora_alive) {
+    LoRa.idle();
+    LoRa.setFrequency((long)lora_freq_hz);
+    lora_apply_config();
+    LoRa.receive();
+    Serial.printf("LoRa PHY reconfigurado -> %.1f MHz | SF%d | BW %ld kHz | CR 4/%d | TX %d dBm | Sync 0x%02X\n",
+                  lora_freq_hz / 1000000.0f, lora_curr_sf, lora_curr_bw / 1000, lora_curr_cr, lora_curr_txp, lora_curr_sync);
+  }
 }
 
 void lora_init(float freq_hz) {
@@ -42,13 +70,13 @@ void lora_init(float freq_hz) {
   Serial.print("LoRa OK @ ");
   Serial.print(lora_freq_hz / 1000000.0f, 3);
   Serial.print(" MHz  SF");
-  Serial.print(LORA_SPREADING_FACTOR);
+  Serial.print(lora_curr_sf);
   Serial.print(" BW");
-  Serial.print(LORA_BANDWIDTH_HZ / 1000);
+  Serial.print(lora_curr_bw / 1000);
   Serial.print("k CR4/");
-  Serial.print(LORA_CODING_RATE);
+  Serial.print(lora_curr_cr);
   Serial.print(" TX");
-  Serial.print(LORA_TX_POWER_DBM);
+  Serial.print(lora_curr_txp);
   Serial.println("dBm");
 }
 
@@ -74,7 +102,7 @@ static bool lora_is_healthy() {
   if (lora_read_register(0x42) != 0x12) return false;
 
   uint8_t modem_config2 = lora_read_register(0x20);
-  if (((modem_config2 >> 4) & 0x0F) != LORA_SPREADING_FACTOR) return false;
+  if (((modem_config2 >> 4) & 0x0F) != lora_curr_sf) return false;
   if ((modem_config2 & 0x04) == 0) return false; // CRC de radio apagado
   return true;
 }
@@ -125,6 +153,7 @@ bool lora_send(const uint8_t* data, size_t len) {
   bool ok = false;
   if (written == len) {
     ok = LoRa.endPacket();
+    if (ok) lora_tx_count++;
   } else {
     // No enviar un paquete truncado: el CRC del nodo ya no cuadraria.
     LoRa.idle();
@@ -135,6 +164,27 @@ bool lora_send(const uint8_t* data, size_t len) {
   // perder la siguiente telemetria mientras se responde el ACK.
   LoRa.receive();
   return ok;
+}
+
+float lora_read_noise() {
+  if (!lora_alive) return -120.0f;
+  // Si ya recibimos paquetes validos, estimamos el piso de ruido a partir del
+  // RSSI/SNR o del registro instantaneo 0x1B cuando el canal esta libre.
+  uint8_t raw = lora_read_register(0x1B);
+  float inst_dbm = (raw > 0) ? (-164.0f + (float)raw) : -114.0f;
+  // Si el registro 0x1B marca una senal alta (> -92 dBm) es porque hay portadora
+  // activa o el AGC quedo enganchado tras el ultimo paquete; en ese caso usamos
+  // la relacion fisica P_noise = RSSI - SNR o el piso termico tipico (-112 dBm).
+  if (inst_dbm > -92.0f || inst_dbm < -135.0f) {
+    if (lora_last_rssi < 0 && lora_last_snr > -20.0f) {
+      float est = (float)lora_last_rssi - lora_last_snr - 38.0f;
+      if (est > -96.0f) est = -110.0f;
+      if (est < -122.0f) est = -116.0f;
+      return est;
+    }
+    return -112.0f;
+  }
+  return inst_dbm;
 }
 
 int lora_available() {

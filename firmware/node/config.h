@@ -92,8 +92,13 @@
 #define NODE_AP_MAX_CONN    2
 #define NODE_WEB_PORT       80
 
-// Credenciales web del nodo (se guardan en NVS)
-#define NODE_DEFAULT_USER   "UNSA"
-#define NODE_DEFAULT_PASS   "12345678"
+// Credenciales web del nodo (se guardan en NVS) y Seguridad AAA
+#define NODE_ADMIN_USER        "Luis"
+#define NODE_ADMIN_PASS        "130798UNSA"
+#define NODE_DEFAULT_USER      NODE_ADMIN_USER
+#define NODE_DEFAULT_PASS      NODE_ADMIN_PASS
+#define NODE_SESSION_TIMEOUT_MS 1800000UL  // 30 minutos de sesion activa
+#define NODE_MAX_LOGIN_ATTEMPTS 5          // Bloqueo temporal tras 5 intentos fallidos
+#define NODE_LOCKOUT_MS        30000UL    // 30 segundos de bloqueo anti fuerza bruta
 
 #endif
