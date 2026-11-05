@@ -3,11 +3,29 @@
 #include "../drivers/wifi_driver.h"
 #include "../drivers/lora_driver.h"
 #include "../drivers/led_driver.h"
+#include "../drivers/ina219_driver.h"
 #include "../services/display_service.h"
 #include "../services/mqtt_service.h"
 #include "../services/router_service.h"
 #include "../services/web_service.h"
 #include "../services/node_store.h"
+#include <esp_task_wdt.h>
+
+static void wdt_setup() {
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 5
+  esp_task_wdt_config_t twdt_config = {
+    .timeout_ms = 30000,
+    .idle_core_mask = 0,
+    .trigger_panic = true,
+  };
+  esp_task_wdt_reconfigure(&twdt_config);
+  esp_task_wdt_add(NULL);
+#else
+  esp_task_wdt_init(30, true);
+  esp_task_wdt_add(NULL);
+#endif
+  Serial.println("[WDT] Task Watchdog Timer activo (30s)");
+}
 
 static struct {
   bool wifi;
@@ -23,7 +41,9 @@ void app_init() {
   Serial.begin(115200);
   delay(500);
 
+  wdt_setup();
   led_init();
+  ina219_init();
   display_service_init();
 
   wifi_init();
@@ -170,6 +190,7 @@ static void handle_serial() {
 }
 
 void app_loop() {
+  esp_task_wdt_reset();
   handle_serial();
   web_service_loop();
   wifi_dns_loop();

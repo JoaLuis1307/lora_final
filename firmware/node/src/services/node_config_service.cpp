@@ -161,6 +161,30 @@ input:checked + .slider:before{transform:translateX(20px)}
 .menu-toggle{display:none;background:none;border:none;color:#fff;font-size:18px;cursor:pointer;margin-right:12px}
 
 /* AAA SECURITY OVERLAY STYLES (CISCO ENTERPRISE PALETTE) */
+/* PRO UX: TOASTS & CONFIRM MODAL */
+.toast-container{position:fixed;top:60px;right:20px;z-index:99999;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.toast{pointer-events:auto;min-width:280px;max-width:380px;background:#ffffff;border-left:4px solid var(--cisco);color:var(--txt);padding:12px 16px;box-shadow:0 4px 16px rgba(0,0,0,0.15)!important;font-size:12.5px;display:flex;align-items:center;gap:12px;animation:toastIn .22s cubic-bezier(0,0,0.2,1);cursor:pointer;transition:opacity .2s,transform .2s}
+.toast.success{border-left-color:var(--ok)}
+.toast.error{border-left-color:var(--err)}
+.toast.warning{border-left-color:var(--warn)}
+.toast.info{border-left-color:var(--accent)}
+.toast-msg{flex:1;line-height:1.4}
+@keyframes toastIn{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:translateX(0)}}
+
+.confirm-overlay{position:fixed;inset:0;background:rgba(15,23,42,0.6);backdrop-filter:blur(2px);z-index:99998;display:flex;justify-content:center;align-items:center;padding:20px}
+.confirm-overlay.hide{display:none}
+.confirm-box{background:#ffffff;width:100%;max-width:420px;box-shadow:0 12px 36px rgba(0,0,0,0.25)!important;overflow:hidden;animation:confirmIn .18s ease-out}
+.confirm-head{padding:14px 20px;background:#f8fafc;border-bottom:1px solid var(--line-lt);font-size:13px;font-weight:700;color:var(--txt)}
+.confirm-body{padding:18px 20px;font-size:13px;color:#334155;line-height:1.5}
+.confirm-actions{padding:12px 20px;background:#f8fafc;border-top:1px solid var(--line-lt);display:flex;justify-content:flex-end;gap:10px}
+@keyframes confirmIn{from{opacity:0;transform:scale(0.95)}to{opacity:1;transform:scale(1)}}
+
+.live-pulse{width:8px;height:8px;border-radius:50%!important;background:#22c55e;position:relative;display:inline-block;flex-shrink:0}
+.live-pulse::after{content:'';position:absolute;inset:-3px;border-radius:50%!important;border:2px solid #22c55e;animation:pulseAnim 2s cubic-bezier(0,0,0.2,1) infinite;opacity:0}
+@keyframes pulseAnim{0%{transform:scale(0.6);opacity:0.9}100%{transform:scale(2.2);opacity:0}}
+
+.copyable{cursor:pointer;transition:color .15s}
+.copyable:hover{color:var(--accent)!important;text-decoration:underline}
 .auth-overlay{position:fixed;inset:0;background:radial-gradient(circle at 82% 18%,rgba(0,188,235,.22) 0%,transparent 42%),radial-gradient(circle at 18% 85%,rgba(14,116,144,.28) 0%,transparent 48%),linear-gradient(135deg,#07111e 0%,#0c233c 48%,#004b6b 100%);z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:20px}
 .auth-overlay.hide{display:none}
 .auth-card{width:100%;max-width:390px;background:#ffffff;border:none;overflow:hidden}
@@ -226,6 +250,17 @@ input:checked + .slider:before{transform:translateX(20px)}
   <div class="auth-footer-txt">ESP32 Industrial Endpoint · Control de Acceso Criptografico NVS</div>
 </div>
 
+<div id="toastContainer" class="toast-container"></div>
+<div id="confirmModal" class="confirm-overlay hide">
+<div class="confirm-box">
+<div class="confirm-head" id="confirmTitle">Confirmar Accion</div>
+<div class="confirm-body" id="confirmMsg">¿Desea proceder con esta operacion?</div>
+<div class="confirm-actions">
+<button class="btn btn-outline" onclick="closeConfirm(false)">Cancelar</button>
+<button class="btn btn-primary" id="btnConfirmOk" onclick="closeConfirm(true)">Aceptar</button>
+</div>
+</div>
+</div>
 <div class="topbar">
   <div class="topbar-brand">
     <div style="display:flex;align-items:center">
@@ -766,16 +801,81 @@ input:checked + .slider:before{transform:translateX(20px)}
 
 <script>
 var $=function(id){return document.getElementById(id)};
-var authToken=sessionStorage.getItem('node_token')||'';
-var authUser=sessionStorage.getItem('node_user')||'Luis';
+
+function toast(msg, type, duration){
+  type = type || 'info';
+  duration = duration || 3200;
+  var c = $('toastContainer');
+  if(!c) return;
+  var t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.innerHTML = '<span class="toast-msg">' + msg + '</span>';
+  t.onclick = function(){ t.remove(); };
+  c.appendChild(t);
+  setTimeout(function(){
+    t.style.opacity = '0';
+    t.style.transform = 'translateY(-10px)';
+    setTimeout(function(){ t.remove(); }, 220);
+  }, duration);
+}
+
+var confirmCallback = null;
+function showConfirm(title, msg, okText, okClass, onOk){
+  $('confirmTitle').textContent = title || 'Confirmacion';
+  $('confirmMsg').textContent = msg || '¿Desea continuar?';
+  var b = $('btnConfirmOk');
+  b.textContent = okText || 'Aceptar';
+  b.className = 'btn ' + (okClass || 'btn-primary');
+  confirmCallback = onOk;
+  $('confirmModal').classList.remove('hide');
+}
+function closeConfirm(confirmed){
+  $('confirmModal').classList.add('hide');
+  if(confirmed && typeof confirmCallback === 'function'){
+    confirmCallback();
+  }
+  confirmCallback = null;
+}
+
+function copyTxt(txt, label){
+  if(!txt || txt === '--') return;
+  if(navigator.clipboard){
+    navigator.clipboard.writeText(txt).then(function(){
+      toast((label ? label : 'Texto') + ' copiado al portapapeles', 'info', 2000);
+    });
+  }
+}
+
+window.addEventListener('keydown', function(e){
+  if(e.key === 'Escape'){
+    if(!$('confirmModal').classList.contains('hide')) closeConfirm(false);
+  }
+  if((e.altKey || e.metaKey) && e.key >= '1' && e.key <= '5'){
+    var pages = ['panel','sensores','lora','config','tools'];
+    var idx = parseInt(e.key) - 1;
+    if(pages[idx]){
+      e.preventDefault();
+      go(pages[idx]);
+    }
+  }
+});
+
+var authToken=localStorage.getItem('node_token')||sessionStorage.getItem('node_token')||'';
+var authUser=localStorage.getItem('node_user')||sessionStorage.getItem('node_user')||'Luis';
+if($('loginUser')&&authUser)$('loginUser').value=authUser;
 
 function _fetch(url,opts){
   opts=opts||{};
   opts.headers=opts.headers||{};
-  if(authToken)opts.headers['X-Auth-Token']=authToken;
+  if(authToken){
+    opts.headers['X-Auth-Token']=authToken;
+    var sep=url.indexOf('?')>=0?'&':'?';
+    url=url+sep+'token='+encodeURIComponent(authToken);
+  }
   return fetch(url,opts).then(function(r){
     if(r.status===401){
       authToken='';
+      localStorage.removeItem('node_token');
       sessionStorage.removeItem('node_token');
       var ov=$('authOverlay');if(ov)ov.classList.remove('hide');
     }
@@ -805,6 +905,8 @@ async function doLogin(){
     if(r.ok&&d.ok&&d.token){
       authToken=d.token;
       authUser=d.user||u;
+      localStorage.setItem('node_token',authToken);
+      localStorage.setItem('node_user',authUser);
       sessionStorage.setItem('node_token',authToken);
       sessionStorage.setItem('node_user',authUser);
       if($('top_user'))$('top_user').textContent=authUser;
@@ -826,6 +928,7 @@ async function doLogin(){
 function doLogout(){
   _fetch('/api/logout',{method:'POST'}).catch(function(){});
   authToken='';
+  localStorage.removeItem('node_token');
   sessionStorage.removeItem('node_token');
   $('authOverlay').classList.remove('hide');
   $('loginPass').value='';
@@ -848,22 +951,27 @@ async function saveAdmin(){
       sessionStorage.setItem('node_user',u);
       if($('top_user'))$('top_user').textContent=u;
       $('cadp').value='';
-      alert('Credenciales AAA actualizadas en NVS.');
-    }else alert(d.error||'Error al actualizar credenciales AAA');
-  }catch(e){alert('Error de red al actualizar credenciales');}
+      toast('Credenciales AAA actualizadas en NVS.','success');
+    }else toast(d.error||'Error al actualizar credenciales AAA','error');
+  }catch(e){toast('Error de red al actualizar credenciales','error');}
 }
 
 var T={panel:'Resumen del Sistema',sensores:'Telemetria de Sensores',lora:'Radioenlace LoRa',config:'Ajustes de Nodo',tools:'Herramientas & OTA'};
-function go(p){
+function go(p, skipHash){
+  if(!p || !$(p)) p='panel';
   document.querySelectorAll('.page').forEach(function(x){x.classList.remove('on')});
   document.querySelectorAll('#nv a, nav a').forEach(function(x){x.classList.remove('on')});
   var el=$(p);if(el)el.classList.add('on');
   var navEl=document.querySelector('[data-p="'+p+'"]');if(navEl)navEl.classList.add('on');
   if($('pt'))$('pt').textContent=T[p]||p;
   var sb=$('sidebar');if(sb)sb.classList.remove('open');
-  drawNodeCharts();
-  drawLoraSpectrum();
+  localStorage.setItem('node_tab', p);
+  if(!skipHash && window.location.hash !== '#'+p){
+    try{ history.replaceState(null,'','#'+p); }catch(e){}
+  }
+  requestAnimationFrame(function(){ drawNodeCharts(); drawLoraSpectrum(); });
 }
+window.addEventListener('hashchange',function(){var h=window.location.hash?window.location.hash.substring(1):'';if(h)go(h,true);});
 function fmt(s){
   if(s<60)return s+'s';
   if(s<3600)return Math.floor(s/60)+'m '+s%60+'s';
@@ -1371,8 +1479,14 @@ function uploadOTA(){
   xhr.send(fd);
 }
 
+var savedTab=(window.location.hash?window.location.hash.substring(1):'')||localStorage.getItem('node_tab')||'panel';
+go(savedTab,true);
 if(!authToken){
   var ov=$('authOverlay');if(ov)ov.classList.remove('hide');
+  setTimeout(function(){
+    if($('loginUser')&&$('loginUser').value&&$('loginPass'))$('loginPass').focus();
+    else if($('loginUser'))$('loginUser').focus();
+  },150);
 }else{
   if($('top_user'))$('top_user').textContent=authUser;
   if($('cadu'))$('cadu').value=authUser;

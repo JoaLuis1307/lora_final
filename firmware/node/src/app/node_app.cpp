@@ -21,6 +21,23 @@
 #endif
 
 #include <Preferences.h>
+#include <esp_task_wdt.h>
+
+static void wdt_setup() {
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 5
+  esp_task_wdt_config_t twdt_config = {
+    .timeout_ms = 30000,
+    .idle_core_mask = 0,
+    .trigger_panic = true,
+  };
+  esp_task_wdt_reconfigure(&twdt_config);
+  esp_task_wdt_add(NULL);
+#else
+  esp_task_wdt_init(30, true);
+  esp_task_wdt_add(NULL);
+#endif
+  Serial.println("[WDT] Task Watchdog Timer activo en nodo (30s)");
+}
 
 static unsigned long last_send = 0;
 static unsigned long send_jitter = 0;
@@ -240,6 +257,8 @@ void app_init() {
   Serial.begin(115200);
   delay(500);
 
+  wdt_setup();
+
   // Seed RNG con ruido del ADC para jitter unico por nodo
   randomSeed(esp_random());
   send_jitter = random(0, 3000);
@@ -318,6 +337,7 @@ void app_init() {
 }
 
 void app_loop() {
+  esp_task_wdt_reset();
   unsigned long now = millis();
 
   // Si estamos en modo AP, atender web server, boton, sensores Y enviar LoRa

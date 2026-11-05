@@ -11,6 +11,8 @@
 #include "../services/parser_service.h"
 #include "../services/node_store.h"
 #include "../services/display_service.h"
+#include "../drivers/ina219_driver.h"
+#include <time.h>
 
 static WebServer server(WEB_PORT);
 static Preferences prefs;
@@ -41,24 +43,61 @@ static unsigned long last_auth_ms = 0;
 static int login_fails = 0;
 static unsigned long lockout_until_ms = 0;
 
+static void save_auth_session() {
+  Preferences p;
+  if (p.begin("gw_sess", false)) {
+    p.putString("tok", active_token);
+    p.end();
+  }
+}
+
+static void load_auth_session() {
+  Preferences p;
+  if (p.begin("gw_sess", true)) {
+    String tok = p.getString("tok", "");
+    p.end();
+    if (tok.length() == 32) {
+      strncpy(active_token, tok.c_str(), sizeof(active_token) - 1);
+      active_token[sizeof(active_token) - 1] = '\0';
+      last_auth_ms = millis();
+      Serial.println("[AAA] Sesion previa restaurada desde NVS");
+    }
+  }
+}
+
+static void clear_auth_session() {
+  active_token[0] = '\0';
+  last_auth_ms = 0;
+  Preferences p;
+  if (p.begin("gw_sess", false)) {
+    p.remove("tok");
+    p.end();
+  }
+}
+
 static void generate_session_token() {
   snprintf(active_token, sizeof(active_token), "%08lX%08lX%08lX%08lX",
            (unsigned long)esp_random(), (unsigned long)esp_random(),
            (unsigned long)esp_random(), (unsigned long)esp_random());
+  last_auth_ms = millis();
+  save_auth_session();
 }
 
 static bool check_auth() {
   if (active_token[0] != '\0') {
     if ((millis() - last_auth_ms) < WEB_SESSION_TIMEOUT_MS) {
       String hdr = server.header("X-Auth-Token");
+      if (hdr.length() == 0) hdr = server.header("x-auth-token");
       String qtk = server.arg("token");
-      if ((hdr.length() > 0 && hdr == String(active_token)) ||
-          (qtk.length() > 0 && qtk == String(active_token))) {
+      String cookie = server.header("Cookie");
+      if ((hdr.length() > 0 && hdr.equalsIgnoreCase(active_token)) ||
+          (qtk.length() > 0 && qtk.equalsIgnoreCase(active_token)) ||
+          (cookie.length() > 0 && cookie.indexOf(active_token) >= 0)) {
         last_auth_ms = millis();
         return true;
       }
     } else {
-      active_token[0] = '\0';
+      clear_auth_session();
     }
   }
   if (server.authenticate(cfg_admin_user, cfg_admin_pass)) {
@@ -199,6 +238,35 @@ canvas.rt-chart{width:100%;height:190px;display:block;background:#ffffff}
 .nd-dot{width:8px;height:8px;border-radius:50%!important;display:inline-block}
 .empty{text-align:center;padding:28px;color:var(--muted);font-size:12px}
 .menu-toggle{display:none;background:none;border:none;color:#fff;font-size:18px;cursor:pointer;margin-right:12px}
+/* PRO UX: TOASTS, CONFIRM MODAL, TOOLTIP & PULSE */
+.toast-container{position:fixed;top:60px;right:20px;z-index:99999;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+.toast{pointer-events:auto;min-width:280px;max-width:380px;background:#ffffff;border-left:4px solid var(--cisco);color:var(--txt);padding:12px 16px;box-shadow:0 4px 16px rgba(0,0,0,0.15)!important;font-size:12.5px;display:flex;align-items:center;gap:12px;animation:toastIn .22s cubic-bezier(0,0,0.2,1);cursor:pointer;transition:opacity .2s,transform .2s}
+.toast.success{border-left-color:var(--ok)}
+.toast.error{border-left-color:var(--err)}
+.toast.warning{border-left-color:var(--warn)}
+.toast.info{border-left-color:var(--accent)}
+.toast-msg{flex:1;line-height:1.4}
+@keyframes toastIn{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:translateX(0)}}
+
+.confirm-overlay{position:fixed;inset:0;background:rgba(15,23,42,0.6);backdrop-filter:blur(2px);z-index:99998;display:flex;justify-content:center;align-items:center;padding:20px}
+.confirm-overlay.hide{display:none}
+.confirm-box{background:#ffffff;width:100%;max-width:420px;box-shadow:0 12px 36px rgba(0,0,0,0.25)!important;overflow:hidden;animation:confirmIn .18s ease-out}
+.confirm-head{padding:14px 20px;background:#f8fafc;border-bottom:1px solid var(--line-lt);font-size:13px;font-weight:700;color:var(--txt)}
+.confirm-body{padding:18px 20px;font-size:13px;color:#334155;line-height:1.5}
+.confirm-actions{padding:12px 20px;background:#f8fafc;border-top:1px solid var(--line-lt);display:flex;justify-content:flex-end;gap:10px}
+@keyframes confirmIn{from{opacity:0;transform:scale(0.95)}to{opacity:1;transform:scale(1)}}
+
+.live-pulse{width:8px;height:8px;border-radius:50%!important;background:#22c55e;position:relative;display:inline-block;flex-shrink:0}
+.live-pulse::after{content:'';position:absolute;inset:-3px;border-radius:50%!important;border:2px solid #22c55e;animation:pulseAnim 2s cubic-bezier(0,0,0.2,1) infinite;opacity:0}
+@keyframes pulseAnim{0%{transform:scale(0.6);opacity:0.9}100%{transform:scale(2.2);opacity:0}}
+
+.nav-badge{margin-left:auto;background:rgba(255,255,255,0.14);color:#e2e8f0;font-size:10px;padding:2px 7px;font-weight:700;font-family:Consolas,monospace}
+.sidebar nav a.on .nav-badge{background:var(--accent);color:#0f172a}
+.copyable{cursor:pointer;transition:color .15s}
+.copyable:hover{color:var(--accent)!important;text-decoration:underline}
+
+.chart-tooltip{position:absolute;pointer-events:none;background:#0f172a;color:#ffffff;padding:5px 9px;font-size:11px;font-family:Consolas,monospace;box-shadow:0 2px 8px rgba(0,0,0,0.3)!important;z-index:50;display:none;white-space:nowrap}
+
 .auth-overlay{position:fixed;inset:0;background:radial-gradient(circle at 82% 18%,rgba(0,188,235,.22) 0%,transparent 42%),radial-gradient(circle at 18% 85%,rgba(14,116,144,.28) 0%,transparent 48%),linear-gradient(135deg,#07111e 0%,#0c233c 48%,#004b6b 100%);z-index:9999;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:20px}
 .auth-overlay.hide{display:none}
 .auth-card{width:100%;max-width:390px;background:#ffffff;border:none;overflow:hidden}
@@ -231,7 +299,7 @@ canvas.rt-chart{width:100%;height:190px;display:block;background:#ffffff}
 </style>
 </head><body>
 
-<div id="authOverlay" class="auth-overlay">
+<div id="authOverlay" class="auth-overlay hide">
 <div class="auth-card">
 <div class="auth-bar"></div>
 <div class="auth-head">
@@ -262,6 +330,18 @@ canvas.rt-chart{width:100%;height:190px;display:block;background:#ffffff}
 <div class="auth-footer-txt">ESP32-S3 Industrial Concentrator · Acceso Protegido</div>
 </div>
 
+<div id="toastContainer" class="toast-container"></div>
+<div id="confirmModal" class="confirm-overlay hide">
+<div class="confirm-box">
+<div class="confirm-head" id="confirmTitle">Confirmar Accion</div>
+<div class="confirm-body" id="confirmMsg">¿Desea proceder con esta operacion?</div>
+<div class="confirm-actions">
+<button class="btn btn-outline" onclick="closeConfirm(false)">Cancelar</button>
+<button class="btn btn-primary" id="btnConfirmOk" onclick="closeConfirm(true)">Aceptar</button>
+</div>
+</div>
+</div>
+<div id="chartTip" class="chart-tooltip"></div>
 <div class="topbar">
 <button class="menu-toggle" onclick="document.getElementById('sidebar').classList.toggle('open')">&#9776;</button>
 <div class="topbar-brand">
@@ -270,13 +350,15 @@ canvas.rt-chart{width:100%;height:190px;display:block;background:#ffffff}
 </div>
 <div class="topbar-title">Plataforma de Gestion y Telemetria</div>
 <div class="topbar-right">
-<div class="top-kv hide-sm"><span>Nodo</span><b id="top_gwid">gateway_01</b></div>
+<div class="top-kv hide-sm"><span>Nodo</span><b id="top_gwid" class="copyable" onclick="copyTxt(this.textContent,'ID Gateway')" title="Clic para copiar">gateway_01</b></div>
 <div class="sep"></div>
-<div class="top-kv hide-sm"><span>IPv4</span><b id="top_ip">--</b></div>
+<div class="top-kv hide-sm"><span>IPv4</span><b id="top_ip" class="copyable" onclick="copyTxt(this.textContent,'IPv4')" title="Clic para copiar">--</b></div>
+<div class="sep hide-sm"></div>
+<div class="top-kv hide-sm"><span>NTP</span><b id="top_ntp" title="Hora UTC sincronizada">--</b></div>
 <div class="sep"></div>
 <div class="top-kv hide-sm"><span>Salud</span><b id="top_sla">100%</b></div>
 <div class="sep"></div>
-<span class="status-badge on" id="badge">En linea</span>
+<span class="status-badge on" id="badge"><i class="live-pulse"></i>En linea</span>
 <div class="sep"></div>
 <div class="top-kv"><span>Operador</span><b id="top_user">Luis</b></div>
 <button class="btn-logout" onclick="doLogout()">Cerrar sesion</button>
@@ -297,10 +379,10 @@ Diagnostico y Limites</a>
 Interfaces de Red</a>
 <a data-p="lora" onclick="go('lora')">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
-Radio LoRa / Nodos</a>
-<a data-p="nodos" onclick="go('nodosp')">
+Radio LoRa / Nodos<span class="nav-badge" id="nav_nodes">0</span></a>
+<a data-p="nodos" onclick="go('nodos')">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
-Control de Acceso (ACL)</a>
+Control de Acceso (ACL)<span class="nav-badge" id="nav_acl">0</span></a>
 <a data-p="config" onclick="go('config')">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
 Parametros MQTT / RF</a>
@@ -340,6 +422,8 @@ Mantenimiento y OTA</a>
 <div class="stat"><div class="val" id="vtx">0</div><div class="lbl">Paquetes TX</div></div>
 <div class="stat"><div class="val" id="ve">0 (0.0%)</div><div class="lbl">Errores CRC</div></div>
 <div class="stat"><div class="val" id="vn2">0</div><div class="lbl">Nodos Activos</div></div>
+<div class="stat"><div class="val" id="v_off">0 / 30</div><div class="lbl">Buffer Offline MQTT</div></div>
+<div class="stat"><div class="val" id="v_drop">0</div><div class="lbl">Descartes Buffer</div></div>
 </div>
 
 <div class="card"><div class="card-head">Estado de Interfaces del Concentrador</div><div class="card-body" style="padding:0">
@@ -383,6 +467,8 @@ Mantenimiento y OTA</a>
 <tr><td>Direccion IPv4 / Modo</td><td class="mono" id="vi">--</td></tr>
 <tr><td>Puerta de Enlace (Gateway)</td><td class="mono" id="vgwip">--</td></tr>
 <tr><td>SSID / Canal WiFi</td><td class="mono" id="vssid">--</td></tr>
+<tr><td>Hora del Sistema (NTP UTC)</td><td class="mono" id="vntp">--</td></tr>
+<tr><td>Alimentacion Gateway (INA219)</td><td class="mono" id="vpwr">--</td></tr>
 </table>
 </div></div>
 
@@ -672,7 +758,10 @@ Mantenimiento y OTA</a>
 <div id="cmdStatus" style="margin-top:8px;font-size:11px;font-family:'SF Mono',Consolas,monospace;color:var(--muted)">Listo para transmitir en 433 MHz (trama protegida con CRC-8).</div>
 </div></div>
 
-<div class="card"><div class="card-head">Inventario y Telemetria de Nodos Registrados (<span id="ln">0</span> activos)</div><div class="card-body">
+<div class="card"><div class="card-head" style="justify-content:space-between">
+<div>Inventario y Telemetria de Nodos Registrados (<span id="ln">0</span> activos)</div>
+<button class="btn btn-outline" style="padding:4px 10px;font-size:11px" onclick="exportTelemetryCsv()">Exportar Telemetria CSV</button>
+</div><div class="card-body">
 <div style="margin-bottom:12px"><input id="nodeSearch" placeholder="Filtrar inventario por ID de nodo (ej: N4)..." oninput="filterNodes()" style="width:100%;padding:8px 10px;border:none;background:#f1f5f9;font-size:12px;font-family:inherit"></div>
 <div id="ncl"><div class="empty">Esperando recepcion de tramas LoRa...</div></div>
 </div></div>
@@ -843,16 +932,81 @@ Mantenimiento y OTA</a>
 
 <script>
 var $=id=>document.getElementById(id);
-var authToken=sessionStorage.getItem('gw_token')||'';
-var authUser=sessionStorage.getItem('gw_user')||'Luis';
+
+function toast(msg, type, duration){
+  type = type || 'info';
+  duration = duration || 3200;
+  var c = $('toastContainer');
+  if(!c) return;
+  var t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.innerHTML = '<span class="toast-msg">' + msg + '</span>';
+  t.onclick = function(){ t.remove(); };
+  c.appendChild(t);
+  setTimeout(function(){
+    t.style.opacity = '0';
+    t.style.transform = 'translateY(-10px)';
+    setTimeout(function(){ t.remove(); }, 220);
+  }, duration);
+}
+
+var confirmCallback = null;
+function showConfirm(title, msg, okText, okClass, onOk){
+  $('confirmTitle').textContent = title || 'Confirmacion';
+  $('confirmMsg').textContent = msg || '¿Desea continuar?';
+  var b = $('btnConfirmOk');
+  b.textContent = okText || 'Aceptar';
+  b.className = 'btn ' + (okClass || 'btn-primary');
+  confirmCallback = onOk;
+  $('confirmModal').classList.remove('hide');
+}
+function closeConfirm(confirmed){
+  $('confirmModal').classList.add('hide');
+  if(confirmed && typeof confirmCallback === 'function'){
+    confirmCallback();
+  }
+  confirmCallback = null;
+}
+
+function copyTxt(txt, label){
+  if(!txt || txt === '--') return;
+  if(navigator.clipboard){
+    navigator.clipboard.writeText(txt).then(function(){
+      toast((label ? label : 'Texto') + ' copiado al portapapeles', 'info', 2000);
+    });
+  }
+}
+
+// Atajos de teclado: Alt + 1 a 7 para navegacion instantanea
+window.addEventListener('keydown', function(e){
+  if(e.key === 'Escape'){
+    if(!$('confirmModal').classList.contains('hide')) closeConfirm(false);
+  }
+  if((e.altKey || e.metaKey) && e.key >= '1' && e.key <= '7'){
+    var pages = ['panel','diag','red','lora','nodos','config','tools'];
+    var idx = parseInt(e.key) - 1;
+    if(pages[idx]){
+      e.preventDefault();
+      go(pages[idx]);
+    }
+  }
+});
+
+var authToken=localStorage.getItem('gw_token')||sessionStorage.getItem('gw_token')||'';
+var authUser=localStorage.getItem('gw_user')||sessionStorage.getItem('gw_user')||'Luis';
+if($('loginUser')&&authUser)$('loginUser').value=authUser;
 var _fetch=window.fetch.bind(window);
 window.fetch=function(url,opts){
 opts=opts||{};
 opts.headers=opts.headers||{};
-if(authToken)opts.headers['X-Auth-Token']=authToken;
+if(authToken){
+opts.headers['X-Auth-Token']=authToken;
+var sep=url.indexOf('?')>=0?'&':'?';
+url=url+sep+'token='+encodeURIComponent(authToken);
+}
 return _fetch(url,opts).then(function(r){
 if(r.status===401&&String(url).indexOf('/api/login')<0){
-authToken='';sessionStorage.removeItem('gw_token');
+authToken='';localStorage.removeItem('gw_token');sessionStorage.removeItem('gw_token');
 if($('authOverlay'))$('authOverlay').classList.remove('hide');
 }
 return r;
@@ -869,6 +1023,8 @@ var d=await r.json();
 $('btnLogin').disabled=false;
 if(r.ok&&d.ok&&d.token){
 authToken=d.token;authUser=d.user||u;
+localStorage.setItem('gw_token',authToken);
+localStorage.setItem('gw_user',authUser);
 sessionStorage.setItem('gw_token',authToken);
 sessionStorage.setItem('gw_user',authUser);
 if($('top_user'))$('top_user').textContent=authUser;
@@ -887,7 +1043,7 @@ err.style.display='block';
 }
 function doLogout(){
 fetch('/api/logout',{method:'POST'}).catch(function(){});
-authToken='';sessionStorage.removeItem('gw_token');
+authToken='';localStorage.removeItem('gw_token');sessionStorage.removeItem('gw_token');
 $('authOverlay').classList.remove('hide');
 $('loginPass').value='';
 }
@@ -899,15 +1055,28 @@ var c={admin_user:u,admin_pass:p};
 try{
 var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});
 if(r.ok){
-authUser=u;sessionStorage.setItem('gw_user',u);
+authUser=u;localStorage.setItem('gw_user',u);sessionStorage.setItem('gw_user',u);
 if($('top_user'))$('top_user').textContent=u;
 $('cadp').value='';
 alert('Credenciales AAA actualizadas en NVS.');
 }else alert('Error al actualizar credenciales AAA');
 }catch(e){alert('Error de red')}
 }
-var T={panel:'Resumen del Sistema',diag:'Diagnostico y Limites',red:'Interfaces de Red',lora:'Radio LoRa / Nodos',nodosp:'Control de Acceso (ACL)',config:'Parametros MQTT / RF',tools:'Mantenimiento y OTA'};
-function go(p){document.querySelectorAll('.page').forEach(x=>x.classList.remove('on'));document.querySelectorAll('#nv a').forEach(x=>x.classList.remove('on'));var pid=p;if(p==='nodosp')pid='nodos';$(pid).classList.add('on');document.querySelector('[data-p="'+p+'"]').classList.add('on');$('pt').textContent=T[p]||p;$('sidebar').classList.remove('open');drawAllCharts()}
+var T={panel:'Resumen del Sistema',diag:'Diagnostico y Limites',red:'Interfaces de Red',lora:'Radio LoRa / Nodos',nodos:'Control de Acceso (ACL)',config:'Parametros MQTT / RF',tools:'Mantenimiento y OTA'};
+function go(p,skipHash){
+if(!p)p='panel';if(p==='nodosp')p='nodos';
+if(!$(p))p='panel';
+document.querySelectorAll('.page').forEach(function(x){x.classList.remove('on');});
+document.querySelectorAll('#nv a').forEach(function(x){x.classList.remove('on');});
+var target=$(p);if(target)target.classList.add('on');
+var navLink=document.querySelector('#nv a[data-p="'+p+'"]');if(navLink)navLink.classList.add('on');
+$('pt').textContent=T[p]||p;
+$('sidebar').classList.remove('open');
+localStorage.setItem('gw_tab',p);
+if(!skipHash&&window.location.hash!=='#'+p){try{history.replaceState(null,'','#'+p);}catch(e){}}
+requestAnimationFrame(function(){drawAllCharts();});
+}
+window.addEventListener('hashchange',function(){var h=window.location.hash?window.location.hash.substring(1):'';if(h)go(h,true);});
 function fmt(s){if(s<60)return s+'s';if(s<3600)return Math.floor(s/60)+'m '+s%60+'s';return Math.floor(s/3600)+'h '+Math.floor((s%3600)/60)+'m'}
 function toggleCmdVal(){$('cmdVal').style.display=$('cmdType').value==='interval'?'block':'none'}
 
@@ -1217,7 +1386,12 @@ $('vh').textContent=d.heap?Math.round(d.heap/1024)+' KB':'--';
 $('vp').textContent=rx;
 $('vtx').textContent=tx;
 $('ve').textContent=err+' ('+per+'%)';
-$('vn2').textContent=d.node_count||0;
+$('vn2').textContent=d.node_count||0; if($('nav_nodes'))$('nav_nodes').textContent=d.node_count||0;
+if($('top_ntp'))$('top_ntp').textContent=d.utc_time?d.utc_time.replace(' UTC',''):(d.ntp_synced?'Sincronizado':'Sin sincronia');
+if($('vntp'))$('vntp').textContent=d.utc_time||(d.ntp_synced?'Sincronizado':'Pendiente sincronizacion NTP');
+if($('v_off'))$('v_off').textContent=(d.offline_queued||0)+' / 30';
+if($('v_drop'))$('v_drop').textContent=(d.offline_dropped||0);
+if($('vpwr'))$('vpwr').textContent=d.gw_pwr_ok?(d.gw_v.toFixed(2)+' V · '+d.gw_ma.toFixed(1)+' mA ('+d.gw_mw.toFixed(0)+' mW)'):'Sensor no detectado';
 
 $('if_w_st').textContent=w?'Conectado':'Desconectado';$('if_w_st').className='node-badge '+(w?'on':'off');
 $('if_w_md').textContent='802.11 '+(d.wifi_mode||'STA')+' (CH '+(d.wifi_ch||1)+')';
@@ -1346,7 +1520,7 @@ var nc=d.node_count||0,wlc=d.wl_count||0;
 $('lim_nodes').textContent=nc+' / 10 nodos';
 $('lim_nodes_st').textContent=Math.round((nc/10)*100)+'%';
 $('lim_nodes_st').className='node-badge '+(nc>=10?'off':'on');
-$('lim_acl').textContent=wlc+' / 16 IDs';
+$('lim_acl').textContent=wlc+' / 16 IDs'; if($('nav_acl'))$('nav_acl').textContent=wlc;
 $('lim_acl_st').textContent=Math.round((wlc/16)*100)+'%';
 $('lim_acl_st').className='node-badge '+(wlc>=16?'off':'on');
 $('lim_heap').textContent=heapKb+' KB libres';
@@ -1481,6 +1655,47 @@ document.querySelectorAll('.node-card').forEach(function(el){
 el.style.display=el.dataset.id.toLowerCase().indexOf(q)>=0?'':'none';
 });
 }
+function exportTelemetryCsv(){
+if(!lastNodes||lastNodes.length===0){
+toast('No hay nodos con telemetria para exportar','info');
+return;
+}
+var hdr=['Nodo_ID','Secuencia','Bateria_V','Bateria_Pct','Corriente_mA','Potencia_mW','Calidad_Aire_PPM','Ultrasonido_cm','ToF_cm','Obstaculo','Latitud','Longitud','Altitud_m','Satelites','RSSI_dBm','SNR_dB','Ultimo_Visto_s'];
+var rows=[hdr.join(',')];
+lastNodes.forEach(function(n){
+var r=[
+'"'+(n.id||'')+'"',
+n.sequence||0,
+n.battery!==undefined?n.battery:0,
+n.battery_pct!==undefined?n.battery_pct:0,
+n.batt_current_ma!==undefined?n.batt_current_ma:0,
+n.batt_power_mw!==undefined?n.batt_power_mw:0,
+n.air_quality||0,
+n.ultrasonic_cm||0,
+n.tof_cm||0,
+n.obstacle?1:0,
+n.latitude||0,
+n.longitude||0,
+n.altitude||0,
+n.satellites||0,
+n.rssi||0,
+n.snr||0,
+n.last_seen_sec||0
+];
+rows.push(r.join(','));
+});
+var blob=new Blob([rows.join('\r\n')],{type:'text/csv;charset=utf-8;'});
+var url=URL.createObjectURL(blob);
+var a=document.createElement('a');
+var nowStr=new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+a.href=url;
+a.download='telemetria_lora_'+nowStr+'.csv';
+document.body.appendChild(a);
+a.click();
+document.body.removeChild(a);
+URL.revokeObjectURL(url);
+toast('Telemetria exportada a CSV con exito ('+lastNodes.length+' nodos)','success');
+}
 function updw(data){
 lastWL=data;
 var t=$('wlt'),e=$('wlempty');
@@ -1503,9 +1718,9 @@ h+='</td></tr>';
 async function poll(){if(!authToken)return;try{var r=await fetch('/api/status');if(r.ok)upd(await r.json());var r2=await fetch('/api/nodes');if(r2.ok)updn(await r2.json())}catch(e){}}
 async function loadCfg(){if(!authToken)return;try{var r=await fetch('/api/config');if(r.ok){var c=await r.json();$('cws').value=c.wifi_ssid||'';if($('caps'))$('caps').value=c.ap_ssid||'IoT-Gateway';if($('capc'))$('capc').value=c.ap_ch||1;if($('capm'))$('capm').value=c.ap_max||4;$('cms').value=c.mqtt_server||'';$('cmp').value=c.mqtt_port||1883;$('cmu').value=c.mqtt_user||'';$('cmg').value=c.gateway_id||'';$('clf').value=c.lora_freq||433;if($('clsf'))$('clsf').value=c.lora_sf||7;if($('clbw'))$('clbw').value=c.lora_bw||125;if($('clcr'))$('clcr').value=c.lora_cr||5;if($('cltxp'))$('cltxp').value=c.lora_txp||17;if($('clsync'))$('clsync').value=c.lora_sync||18;if($('cadu'))$('cadu').value=c.admin_user||'Luis';calcRf()}}catch(e){}}
 async function loadWL(){if(!authToken)return;try{var r=await fetch('/api/whitelist');if(r.ok)updw(await r.json())}catch(e){}}
-async function saveWifi(){var c={wifi_ssid:$('cws').value,wifi_pass:$('cwp').value};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok)alert('WiFi guardado. Reinicie para aplicar.');else alert('Error')}catch(e){alert('Error')}}
-async function saveAp(){var p=$('capp').value;if(p.length>0&&p.length<8){alert('La clave WPA2 del AP debe tener al menos 8 caracteres');return}var c={ap_ssid:$('caps').value.trim()||'IoT-Gateway',ap_pass:p,ap_ch:parseInt($('capc').value)||1,ap_max:parseInt($('capm').value)||4};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok){alert('Parametros del Punto de Acceso (ap0) guardados en NVS.');$('capp').value='';poll()}else alert('Error al guardar AP')}catch(e){alert('Error')}}
-function doApEnter(){if(confirm('Activar Modo Punto de Acceso (AP) ahora? Se desconectara de la red WiFi actual y creara la red local 192.168.4.1.'))runFix('ap_enter')}
+async function saveWifi(){var c={wifi_ssid:$('cws').value,wifi_pass:$('cwp').value};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok)toast('Credenciales WiFi guardadas. Reinicie para asociar.','success');else toast('Error al guardar credenciales WiFi','error')}catch(e){toast('Error de conexion HTTP','error')}}
+async function saveAp(){var p=$('capp').value;if(p.length>0&&p.length<8){toast('La clave WPA2 debe tener minimo 8 caracteres','warning');return}var c={ap_ssid:$('caps').value.trim()||'IoT-Gateway',ap_pass:p,ap_ch:parseInt($('capc').value)||1,ap_max:parseInt($('capm').value)||4};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok){toast('Parametros AP guardados en NVS correctamente.','success');$('capp').value='';poll()}else toast('Error al guardar AP','error')}catch(e){toast('Error de comunicacion','error')}}
+function doApEnter(){showConfirm('Activar Modo AP','¿Activar Punto de Acceso ahora? Se creara la red local 192.168.4.1 temporalmente.','Activar AP','btn-primary',function(){runFix('ap_enter');toast('Iniciando modo Punto de Acceso...','info')});}
 function runFix(act){
 if($('fixStatus'))$('fixStatus').textContent='Ejecutando accion correctiva ['+act.toUpperCase()+']...';
 fetch('/api/fix',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:act})})
@@ -1514,12 +1729,12 @@ if($('fixStatus'))$('fixStatus').textContent=d.ok?('OK: '+d.msg):('ERROR: '+(d.e
 poll();
 }).catch(()=>{if($('fixStatus'))$('fixStatus').textContent='Error de comunicacion con el concentrador';});
 }
-async function saveMqtt(){var c={mqtt_server:$('cms').value,mqtt_port:parseInt($('cmp').value)||1883,mqtt_user:$('cmu').value,mqtt_pass:$('cmw').value,gateway_id:$('cmg').value};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok)alert('MQTT guardado. Reinicie para aplicar.');else alert('Error')}catch(e){alert('Error')}}
-async function saveLora(){var c={lora_freq:parseInt($('clf').value)||433,lora_sf:parseInt($('clsf').value)||7,lora_bw:parseInt($('clbw').value)||125,lora_cr:parseInt($('clcr').value)||5,lora_txp:parseInt($('cltxp').value)||17,lora_sync:parseInt($('clsync').value)||18};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok){alert('Parametros PHY LoRa aplicados en caliente al SX1278 y guardados en NVS.');poll()}else alert('Error al aplicar parametros LoRa')}catch(e){alert('Error')}}
+async function saveMqtt(){var c={mqtt_server:$('cms').value,mqtt_port:parseInt($('cmp').value)||1883,mqtt_user:$('cmu').value,mqtt_pass:$('cmw').value,gateway_id:$('cmg').value};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok)toast('Parametros MQTT guardados en NVS.','success');else toast('Error al guardar MQTT','error')}catch(e){toast('Error de conexion','error')}}
+async function saveLora(){var c={lora_freq:parseInt($('clf').value)||433,lora_sf:parseInt($('clsf').value)||7,lora_bw:parseInt($('clbw').value)||125,lora_cr:parseInt($('clcr').value)||5,lora_txp:parseInt($('cltxp').value)||17,lora_sync:parseInt($('clsync').value)||18};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok){toast('Parametros PHY LoRa aplicados en caliente al SX1278.','success');poll()}else toast('Error al reconfigurar radio LoRa','error')}catch(e){toast('Error de comunicacion con el SX1278','error')}}
 function addNode(doPoll){
 var id=$('newNid').value.trim();
-if(!id){alert('Ingrese un ID de nodo (ej: N1, N4)');return}
-if(id.length>15){alert('El ID no puede exceder 15 caracteres');return}
+if(!id){toast('Ingrese un ID de nodo (ej: N1, N4)','warning');return}
+if(id.length>15){toast('El ID no puede exceder 15 caracteres','warning');return}
 fetch('/api/whitelist/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id:id})})
 .then(function(r){return r.json()}).then(function(d){
 if(d.ok){
@@ -1527,15 +1742,17 @@ $('newNid').value='';
 if($('wlStatus'))$('wlStatus').textContent='Nodo ['+id+'] autorizado en ACL NVS correctamente.';
 loadWL();poll();
 if(doPoll)sendNodeCmd(id,'request');
-}else{alert(d.error||'Error al agregar nodo')}
-}).catch(function(){alert('Error de conexion')});
+}else{toast(d.error||'Error al autorizar nodo en ACL','error')}
+}).catch(function(){toast('Error de comunicacion HTTP','error')});
 }
 function rmNode(id){
-if(!confirm('Revocar permiso ACL del nodo '+id+'?'))return;
+showConfirm('Revocar Permiso ACL','¿Revocar permiso ACL del nodo '+id+'? No podra publicar telemetria hacia MQTT.','Revocar','btn-danger',function(){
 fetch('/api/whitelist/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id:id})})
 .then(function(r){return r.json()}).then(function(d){
-if(d.ok){if($('wlStatus'))$('wlStatus').textContent='Permiso ACL revocado para ['+id+'].';loadWL();poll()}else{alert(d.error||'Error al eliminar nodo')}
-}).catch(function(){alert('Error de conexion')});
+if(d.ok){toast('Permiso ACL revocado para '+id,'info');if($('wlStatus'))$('wlStatus').textContent='Permiso ACL revocado para ['+id+'].';loadWL();poll()}
+else{toast(d.error||'Error al eliminar nodo','error')}
+}).catch(function(){toast('Error de red','error')});
+});
 }
 function addNodeDirect(id){
 fetch('/api/whitelist/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({node_id:id})})
@@ -1543,9 +1760,9 @@ fetch('/api/whitelist/add',{method:'POST',headers:{'Content-Type':'application/j
 if(d.ok){if($('wlStatus'))$('wlStatus').textContent='Nodo ['+id+'] autorizado en ACL.';loadWL();poll()}else{alert(d.error||'Error al agregar nodo')}
 }).catch(function(){alert('Error de conexion')});
 }
-function doReboot(){if(confirm('Reiniciar el gateway?'))fetch('/api/reboot',{method:'POST'}).then(()=>alert('Reiniciando...'))}
-function doReset(){if(confirm('Restablecer valores de fabrica? Todos los cambios se perderan.'))fetch('/api/reset',{method:'POST'}).then(()=>{alert('Valores restaurados. Reinicie el gateway.');loadCfg()})}
-function doApExit(){if(confirm('Salir del modo configuracion? El gateway se reiniciara en modo normal.'))fetch('/api/ap_exit',{method:'POST'}).then(()=>alert('Saliendo del modo AP...'))}
+function doReboot(){showConfirm('Reiniciar Concentrador','¿Reiniciar el concentrador ESP32-S3 ahora? El servicio se restablecera en pocos segundos.','Reiniciar','btn-primary',function(){fetch('/api/reboot',{method:'POST'}).then(()=>{toast('Reiniciando concentrador...','info',6000)});});}
+function doReset(){showConfirm('Restablecer Fabrica','¿Restablecer toda la configuracion de fabrica en NVS? Se borraran credenciales WiFi y ACL.','Restablecer','btn-danger',function(){fetch('/api/reset',{method:'POST'}).then(()=>{toast('Valores de fabrica restaurados.','warning',5000);loadCfg()});});}
+function doApExit(){showConfirm('Cerrar Modo AP','¿Salir del modo AP? El gateway se reiniciara para intentar conectar a la red WiFi normal.','Cerrar AP','btn-primary',function(){fetch('/api/ap_exit',{method:'POST'}).then(()=>{toast('Cerrando modo AP y reiniciando...','info')});});}
 function uploadOTA(){
 var f=$('otaFile').files[0];
 if(!f){alert('Seleccione un archivo .bin primero');return}
@@ -1584,8 +1801,16 @@ if(authToken)xhr.setRequestHeader('X-Auth-Token',authToken);
 xhr.send(fd);
 }
 if($('top_user'))$('top_user').textContent=authUser;
+var savedTab=(window.location.hash?window.location.hash.substring(1):'')||localStorage.getItem('gw_tab')||'panel';
+go(savedTab,true);
 if(authToken){$('authOverlay').classList.add('hide');poll();loadCfg();loadWL();}
-else{setTimeout(function(){if($('loginUser'))$('loginUser').focus()},150)}
+else{
+$('authOverlay').classList.remove('hide');
+setTimeout(function(){
+if($('loginUser')&&$('loginUser').value&&$('loginPass'))$('loginPass').focus();
+else if($('loginUser'))$('loginUser').focus();
+},150);
+}
 setInterval(poll,2000);setInterval(loadWL,10000);
 </script>
 </body></html>
@@ -1694,8 +1919,8 @@ static void handle_login() {
     login_fails = 0;
     lockout_until_ms = 0;
     generate_session_token();
-    last_auth_ms = now;
     Serial.printf("[AAA] Login exitoso: operador '%s' [PRIV-15]\n", usr.c_str());
+    server.sendHeader("Set-Cookie", "gw_token=" + String(active_token) + "; Path=/; Max-Age=2592000; SameSite=Lax");
     server.send(200, "application/json",
       "{\"ok\":true,\"token\":\"" + String(active_token) + "\",\"user\":\"" + String(cfg_admin_user) + "\"}");
   } else {
@@ -1716,7 +1941,8 @@ static void handle_login() {
 }
 
 static void handle_logout() {
-  active_token[0] = '\0';
+  clear_auth_session();
+  server.sendHeader("Set-Cookie", "gw_token=; Path=/; Max-Age=0; SameSite=Lax");
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1759,6 +1985,23 @@ static void handle_status() {
   json += ",\"crc_errors\":" + String(router_crc_errors);
   json += ",\"offline_queued\":" + String(router_get_offline_queue_count());
   json += ",\"offline_dropped\":" + String(router_offline_dropped);
+  time_t now_utc = time(nullptr);
+  bool ntp_synced = (now_utc > 1700000000);
+  char utc_buf[32] = "--";
+  if (ntp_synced) {
+    struct tm ti;
+    gmtime_r(&now_utc, &ti);
+    strftime(utc_buf, sizeof(utc_buf), "%Y-%m-%d %H:%M:%S UTC", &ti);
+  }
+  json += ",\"ntp_synced\":" + String(ntp_synced ? "true" : "false");
+  json += ",\"utc_time\":\"" + String(utc_buf) + "\"";
+
+  float gw_v = 0.0f, gw_ma = 0.0f, gw_mw = 0.0f;
+  bool gw_pwr_ok = ina219_read(gw_v, gw_ma, gw_mw);
+  json += ",\"gw_pwr_ok\":" + String(gw_pwr_ok ? "true" : "false");
+  json += ",\"gw_v\":" + String(gw_v, 2);
+  json += ",\"gw_ma\":" + String(gw_ma, 1);
+  json += ",\"gw_mw\":" + String(gw_mw, 1);
   json += ",\"oled_mode\":" + String((int)display_mode);
   json += ",\"ip\":\"" + wifi_get_ip() + "\"";
   json += "}";
@@ -2131,8 +2374,9 @@ void web_service_init() {
   config_load();
   node_store_init();
 
-  const char* headerKeys[] = {"X-Auth-Token"};
-  server.collectHeaders(headerKeys, 1);
+  load_auth_session();
+  const char* headerKeys[] = {"X-Auth-Token", "x-auth-token", "Cookie"};
+  server.collectHeaders(headerKeys, 3);
 
   server.on("/", HTTP_GET, handle_index);
   server.on("/api/login", HTTP_POST, handle_login);
