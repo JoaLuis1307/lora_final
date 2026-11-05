@@ -81,47 +81,48 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-s
 .node-cell .k{font-size:10px;color:var(--muted);display:block;font-weight:500}
 .node-cell .v{font-size:13.5px;font-weight:700;font-family:Consolas,monospace;display:block;margin-top:2px;color:var(--txt)}
 .node-footer{padding:10px 16px;background:#f8fafc;border-top:1px solid var(--line-lt);font-size:12px;color:var(--muted);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.net-shell{background:#fff;padding:12px 14px;border:none}
-.topo-hdr-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid #f1f5f9}
-.topo-pipeline-hdr{display:flex;align-items:center;gap:12px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.4px}
-.tph-step{display:flex;align-items:center;gap:5px}
-.tph-num{width:16px;height:16px;border-radius:50%;background:#e2e8f0;color:#334155;display:inline-flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:700}
-.tph-arrow{color:#94a3b8;font-size:12px}
-.topo-zoom-bar{display:inline-flex;align-items:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;overflow:hidden;font-family:Consolas,monospace}
-.btn-zoom{background:none;border:none;padding:3px 9px;font-size:12px;font-weight:700;color:#475569;cursor:pointer;line-height:1}
+.net-shell{background:#fff;padding:16px 20px;border:none}
+.topo-hdr-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:16px;border-bottom:1px solid #e2e8f0}
+.topo-pipeline-hdr{display:flex;align-items:center;gap:16px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.5px}
+.tph-step{display:flex;align-items:center;gap:6px}
+.tph-num{width:18px;height:18px;border-radius:50%;background:#e2e8f0;color:#334155;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700}
+.tph-arrow{color:#94a3b8;font-size:14px}
+.topo-zoom-bar{display:inline-flex;align-items:center;background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;overflow:hidden;font-family:Consolas,monospace}
+.btn-zoom{background:none;border:none;padding:4px 10px;font-size:13px;font-weight:700;color:#475569;cursor:pointer;line-height:1}
 .btn-zoom:hover{background:#e2e8f0;color:#0f172a}
-.zoom-val{font-size:10px;font-weight:700;color:#0f172a;padding:0 5px;min-width:36px;text-align:center;cursor:pointer}
-.topo-viewport{width:100%;overflow:auto;position:relative;padding:4px 0}
-.net-map{display:grid;grid-template-columns:minmax(270px,1.3fr) 80px minmax(240px,1fr) 80px minmax(240px,1fr);align-items:start;max-width:1200px;margin:0 auto;gap:0;transition:transform .15s ease;transform-origin:top left}
-.topo-col{display:flex;flex-direction:column;gap:8px;width:100%}
-.cisco-card{background:#f8fafc;border-radius:6px;padding:10px 12px;transition:background .15s ease}
-.cisco-card:hover{background:#f1f5f9}
+.zoom-val{font-size:10.5px;font-weight:700;color:#0f172a;padding:0 6px;min-width:40px;text-align:center;cursor:pointer}
+.topo-viewport{width:100%;overflow:auto;position:relative;padding:8px 2px}
+.net-map{display:grid;grid-template-columns:minmax(310px,1.2fr) 140px minmax(290px,1fr) 140px minmax(290px,1fr);align-items:start;max-width:1320px;margin:0 auto;gap:0;transition:transform .15s ease;transform-origin:top left}
+.topo-col{display:flex;flex-direction:column;gap:12px;width:100%}
+.cisco-card{background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:13px 15px;box-shadow:0 1px 3px rgba(0,0,0,0.03);transition:border-color .15s ease,box-shadow .15s ease}
+.cisco-card:hover{border-color:#94a3b8;box-shadow:0 2px 5px rgba(0,0,0,0.06)}
 .cisco-card.is-down{opacity:.75}
-.cc-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px}
-.cc-name{font-size:13px;font-weight:700;font-family:Consolas,monospace;color:#0f172a}
-.status-pill{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:700;color:#16a34a;background:#ecfdf5;padding:2px 6px;border-radius:10px}
+.cc-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.cc-name{font-size:14px;font-weight:700;font-family:Consolas,monospace;color:#0f172a}
+.status-pill{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:700;color:#16a34a;background:#ecfdf5;padding:2px 8px;border-radius:12px}
 .status-pill.down{color:#dc2626;background:#fef2f2}
-.status-pill i{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block}
-.cc-sub{font-size:10px;font-family:Consolas,monospace;color:#64748b;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+.status-pill i{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+.cc-sub{font-size:10.5px;font-family:Consolas,monospace;color:#64748b;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
 .cc-sub b{color:#334155}
-.metric-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:#fff;padding:6px 4px;border-radius:4px;text-align:center;font-family:Consolas,monospace}
-.mg-cell .k{font-size:8.5px;color:#94a3b8;font-weight:600;text-transform:uppercase;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:block}
-.mg-cell .v{font-size:11px;font-weight:700;color:#0f172a;display:block;margin-top:1px}
-.mg-cell .v.ok{color:#16a34a}
-.mg-cell .v.warn{color:#d97706}
-.mg-cell .v.err{color:#dc2626}
-.cc-foot{font-size:9.5px;color:#94a3b8;margin-top:6px;display:flex;justify-content:space-between;align-items:center}
-.net-link{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:90px;padding:0 2px;position:relative}
-.nl-badge{position:relative;z-index:3;background:#fff;border:1px solid #e2e8f0;border-radius:4px;padding:4px 6px;text-align:center;font-family:Consolas,monospace;box-shadow:0 1px 2px rgba(0,0,0,0.04);margin-top:4px}
-.nl-proto{font-size:8.5px;font-weight:700;color:#0284c7;text-transform:uppercase}
-.nl-specs{font-size:9.5px;font-weight:700;color:#0f172a;line-height:1.2}
-.nl-rtt{font-size:8.5px;color:#16a34a;font-weight:700;margin-top:1px}
-.topo-empty{background:#f8fafc;border-radius:4px;padding:20px 12px;text-align:center;font-size:11px;color:#64748b}
-.net-note{background:#fff;padding:8px 12px;font-size:10px;color:#64748b;line-height:1.45;border-top:1px solid #f1f5f9;margin-top:8px}
-@media(max-width:960px){
+.metric-grid-2x2{display:grid;grid-template-columns:repeat(2,1fr);gap:6px 10px;background:#f8fafc;border:1px solid #f1f5f9;padding:8px 10px;border-radius:5px;font-family:Consolas,monospace}
+.mg-item{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mg-item .k{font-size:9.5px;color:#64748b;font-weight:600;text-transform:uppercase;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.mg-item .v{font-size:11.5px;font-weight:700;color:#0f172a}
+.mg-item .v.ok{color:#16a34a}
+.mg-item .v.warn{color:#d97706}
+.mg-item .v.err{color:#dc2626}
+.cc-foot{font-size:10px;color:#64748b;margin-top:9px;padding-top:7px;border-top:1px solid #f1f5f9;display:flex;justify-content:space-between;align-items:center}
+.net-link{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100px;padding:0 6px;position:relative}
+.nl-badge{position:relative;z-index:3;background:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:6px 9px;text-align:center;font-family:Consolas,monospace;box-shadow:0 1px 3px rgba(0,0,0,0.05);width:108px}
+.nl-proto{font-size:9px;font-weight:700;color:#0284c7;text-transform:uppercase;letter-spacing:.3px}
+.nl-specs{font-size:10.5px;font-weight:700;color:#0f172a;line-height:1.25;margin:2px 0 1px}
+.nl-rtt{font-size:9px;color:#16a34a;font-weight:700}
+.topo-empty{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;padding:24px 16px;text-align:center;font-size:11.5px;color:#64748b}
+.net-note{background:#fff;padding:10px 14px;font-size:10.5px;color:#64748b;line-height:1.5;border-top:1px solid #f1f5f9;margin-top:12px}
+@media(max-width:1020px){
 .topo-pipeline-hdr{display:none}
-.net-map{grid-template-columns:1fr;max-width:480px;gap:12px}
-.net-link{min-height:36px}
+.net-map{grid-template-columns:1fr;max-width:520px;gap:14px}
+.net-link{min-height:48px}
 }
 .chart-wrap{position:relative;background:#ffffff;border:none;padding:0}
 .chart-hdr{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 18px;background:#f8fafc;border-bottom:1px solid var(--line-lt);font-size:12px;color:var(--txt)}
@@ -1322,7 +1323,7 @@ function zoomTopo(delta){setTopoZoom(topoZoom+delta);}
 function resetTopoZoom(){setTopoZoom(1.0);}
 
 function drawJoiningLines(){
-if(window.innerWidth<=960)return;
+if(window.innerWidth<=1020)return;
 var col1=$('topoNodesCol'),link1=$('linkLora'),gwCol=$('topoGwCol'),link2=$('linkWifi'),bkrCol=$('topoBrokerCol');
 if(!col1||!link1||!gwCol||!link2||!bkrCol)return;
 var nodeCards=col1.querySelectorAll('.cisco-card');
@@ -1336,8 +1337,8 @@ var gwRect=gwCard.getBoundingClientRect();
 var l2Rect=link2.getBoundingClientRect();
 var bkrRect=bkrCard.getBoundingClientRect();
 
-var w1=Math.max(Math.round(l1Rect.width),60);
-var h1=Math.max(Math.round(col1Rect.height),Math.round(gwRect.height),90);
+var w1=Math.max(Math.round(l1Rect.width),100);
+var h1=Math.max(Math.round(col1Rect.height),Math.round(gwRect.height),100);
 var gwMidY=Math.round((gwRect.top+gwRect.height/2)-col1Rect.top);
 
 var p1='';
@@ -1346,7 +1347,7 @@ for(var i=0;i<nodeCards.length;i++){
 var nc=nodeCards[i];
 var ncRect=nc.getBoundingClientRect();
 var nMidY=Math.round((ncRect.top+ncRect.height/2)-col1Rect.top);
-p1+='<path d="M 0,'+nMidY+' L 22,'+nMidY+' L 22,'+gwMidY+' L '+(w1-6)+','+gwMidY+'" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4,3" />';
+p1+='<path d="M 0,'+nMidY+' L 28,'+nMidY+' L 28,'+gwMidY+' L '+(w1-6)+','+gwMidY+'" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4,3" />';
 }
 }else{
 p1+='<path d="M 0,'+gwMidY+' L '+(w1-6)+','+gwMidY+'" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4,3" />';
@@ -1354,8 +1355,8 @@ p1+='<path d="M 0,'+gwMidY+' L '+(w1-6)+','+gwMidY+'" fill="none" stroke="#94a3b
 p1+='<polygon points="'+(w1-8)+','+(gwMidY-4)+' '+(w1)+','+gwMidY+' '+(w1-8)+','+(gwMidY+4)+'" fill="#64748b" />';
 var svg1='<svg style="position:absolute;left:0;top:0;width:'+w1+'px;height:'+h1+'px;pointer-events:none;overflow:visible">'+p1+'</svg>';
 
-var w2=Math.max(Math.round(l2Rect.width),60);
-var h2=Math.max(Math.round(gwRect.height),Math.round(bkrRect.height),90);
+var w2=Math.max(Math.round(l2Rect.width),100);
+var h2=Math.max(Math.round(gwRect.height),Math.round(bkrRect.height),100);
 var p2='<path d="M 0,'+gwMidY+' L '+(w2-6)+','+gwMidY+'" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4,3" />'
 +'<polygon points="'+(w2-8)+','+(gwMidY-4)+' '+(w2)+','+gwMidY+' '+(w2-8)+','+(gwMidY+4)+'" fill="#64748b" />';
 var svg2='<svg style="position:absolute;left:0;top:0;width:'+w2+'px;height:'+h2+'px;pointer-events:none;overflow:visible">'+p2+'</svg>';
@@ -1374,11 +1375,11 @@ var gwOk=d.lora_alive&&d.wifi_connected;
 var allOk=gwOk&&d.mqtt_connected&&(nodes.length===0||upNodes>0);
 
 if(bar){
-bar.innerHTML='<div class="tph-step"><span class="tph-num">1</span><span>Nodos ('+upNodes+'/'+nodes.length+' Online)</span></div>'
+bar.innerHTML='<div class="tph-step"><span class="tph-num">1</span><span>Nodos Terminales ('+upNodes+'/'+nodes.length+' Online)</span></div>'
 +'<div class="tph-arrow">&rarr;</div>'
-+'<div class="tph-step"><span class="tph-num">2</span><span>Gateway ('+(d.lora_alive?'Online':'Fallo')+')</span></div>'
++'<div class="tph-step"><span class="tph-num">2</span><span>Concentrador Gateway ('+(d.lora_alive?'Online':'Fallo')+')</span></div>'
 +'<div class="tph-arrow">&rarr;</div>'
-+'<div class="tph-step"><span class="tph-num">3</span><span>Broker ('+(d.mqtt_connected?'Conectado':'Offline')+')</span></div>';
++'<div class="tph-step"><span class="tph-num">3</span><span>Broker MQTT ('+(d.mqtt_connected?'Conectado':'Offline')+')</span></div>';
 }
 
 var nodesHtml='<div id="topoNodesCol" class="topo-col">';
@@ -1387,7 +1388,7 @@ nodesHtml+='<div class="topo-empty">Buscando tramas de radio en 433 MHz...</div>
 }else{
 nodes.slice(0,8).forEach(function(n){
 var isUp=n.active;
-var battStr=(n.battery_pct>0)?(n.battery_pct+'%'):((n.battery>0)?(n.battery.toFixed(2)+'V'):'--');
+var battStr=(n.battery_pct>0)?(n.battery_pct+'%'):((n.battery>0)?(n.battery.toFixed(2)+' V'):'--');
 var timeStr=(n.last_seen_sec<60)?(n.last_seen_sec+'s'):(Math.floor(n.last_seen_sec/60)+'m');
 var rssi=n.rssi||0;
 var sigCls=rssi>=-90?'ok':(rssi>=-110?'warn':'err');
@@ -1402,11 +1403,11 @@ nodesHtml+='<div class="cisco-card '+(isUp?'':'is-down')+'">'
 +'<span>EUI: <b>'+(n.device_uid||'PENDIENTE')+'</b></span>'
 +'<span>Seq: <b>#'+(n.sequence||0)+'</b></span>'
 +'</div>'
-+'<div class="metric-grid">'
-+'<div class="mg-cell"><span class="k">RSSI</span><span class="v '+sigCls+'">'+rssi+' dBm</span></div>'
-+'<div class="mg-cell"><span class="k">SNR</span><span class="v">'+snrVal+' dB</span></div>'
-+'<div class="mg-cell"><span class="k">BATERIA</span><span class="v">'+battStr+'</span></div>'
-+'<div class="mg-cell"><span class="k">VISTO</span><span class="v">Hace '+timeStr+'</span></div>'
++'<div class="metric-grid-2x2">'
++'<div class="mg-item"><span class="k">RSSI</span><span class="v '+sigCls+'">'+rssi+' dBm</span></div>'
++'<div class="mg-item"><span class="k">SNR</span><span class="v">'+snrVal+' dB</span></div>'
++'<div class="mg-item"><span class="k">Bateria</span><span class="v">'+battStr+'</span></div>'
++'<div class="mg-item"><span class="k">Visto</span><span class="v">Hace '+timeStr+'</span></div>'
 +'</div>'
 +'<div class="cc-foot">'
 +'<span>Intervalo: <b>'+(n.expected_interval_ms?(n.expected_interval_ms/1000)+'s':'5s')+'</b></span>'
@@ -1438,11 +1439,11 @@ var gwHtml='<div id="topoGwCol" class="topo-col">'
 +'<span>IP: <b>'+(d.ip||'0.0.0.0')+'</b></span>'
 +'<span>EUI: <b>'+(d.gateway_uid||'--')+'</b></span>'
 +'</div>'
-+'<div class="metric-grid">'
-+'<div class="mg-cell"><span class="k">LORA RX</span><span class="v">'+trafficBytes(d.lora_rx_bytes||0)+'</span></div>'
-+'<div class="mg-cell"><span class="k">LORA TX</span><span class="v">'+trafficBytes(d.lora_tx_bytes||0)+'</span></div>'
-+'<div class="mg-cell"><span class="k">CRC ERR</span><span class="v">'+crcPer+'%</span></div>'
-+'<div class="mg-cell"><span class="k">HEAP</span><span class="v">'+(d.heap?Math.round(d.heap/1024)+'K':'--')+'</span></div>'
++'<div class="metric-grid-2x2">'
++'<div class="mg-item"><span class="k">LoRa RX</span><span class="v">'+trafficBytes(d.lora_rx_bytes||0)+'</span></div>'
++'<div class="mg-item"><span class="k">LoRa TX</span><span class="v">'+trafficBytes(d.lora_tx_bytes||0)+'</span></div>'
++'<div class="mg-item"><span class="k">CRC Err</span><span class="v">'+crcPer+'%</span></div>'
++'<div class="mg-item"><span class="k">Heap Libre</span><span class="v">'+(d.heap?Math.round(d.heap/1024)+' KB':'--')+'</span></div>'
 +'</div>'
 +'<div class="cc-foot">'
 +'<span>Uptime: <b>'+fmt(d.uptime||0)+'</b></span>'
@@ -1469,11 +1470,11 @@ var brokerHtml='<div id="topoBrokerCol" class="topo-col">'
 +'<span>Topic: <b>lora/'+(d.gateway_id||'gateway_01')+'/#</b></span>'
 +'<span>Cola: <b>'+(d.offline_queued||0)+'/30</b></span>'
 +'</div>'
-+'<div class="metric-grid">'
-+'<div class="mg-cell"><span class="k">PUB TX</span><span class="v">'+trafficBytes(d.mqtt_tx_bytes||0)+'</span></div>'
-+'<div class="mg-cell"><span class="k">CMD RX</span><span class="v">'+trafficBytes(d.mqtt_rx_bytes||0)+'</span></div>'
-+'<div class="mg-cell"><span class="k">DROPS</span><span class="v">'+(d.offline_dropped||0)+'</span></div>'
-+'<div class="mg-cell"><span class="k">SESION</span><span class="v">'+(mqttOk?'OK':'Reint.')+'</span></div>'
++'<div class="metric-grid-2x2">'
++'<div class="mg-item"><span class="k">PUB TX</span><span class="v">'+trafficBytes(d.mqtt_tx_bytes||0)+'</span></div>'
++'<div class="mg-item"><span class="k">CMD RX</span><span class="v">'+trafficBytes(d.mqtt_rx_bytes||0)+'</span></div>'
++'<div class="mg-item"><span class="k">Descartes</span><span class="v">'+(d.offline_dropped||0)+'</span></div>'
++'<div class="mg-item"><span class="k">Sesion</span><span class="v">'+(mqttOk?'Activa':'Reint.')+'</span></div>'
 +'</div>'
 +'<div class="cc-foot">'
 +'<span>Protocolo: <b>MQTT v3.1.1</b></span>'
