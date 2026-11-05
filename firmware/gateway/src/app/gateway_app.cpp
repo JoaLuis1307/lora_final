@@ -9,6 +9,7 @@
 #include "../services/router_service.h"
 #include "../services/web_service.h"
 #include "../services/node_store.h"
+#include "../services/command_dispatcher.h"
 #include <esp_task_wdt.h>
 
 static void wdt_setup() {
@@ -18,7 +19,12 @@ static void wdt_setup() {
     .idle_core_mask = 0,
     .trigger_panic = true,
   };
-  esp_task_wdt_reconfigure(&twdt_config);
+  esp_err_t err = esp_task_wdt_reconfigure(&twdt_config);
+  if (err == ESP_ERR_INVALID_STATE) err = esp_task_wdt_init(&twdt_config);
+  if (err != ESP_OK) {
+    Serial.printf("[WDT] No se pudo configurar: %d\n", (int)err);
+    return;
+  }
   esp_task_wdt_add(NULL);
 #else
   esp_task_wdt_init(30, true);
@@ -43,10 +49,13 @@ void app_init() {
 
   wdt_setup();
   led_init();
-  ina219_init();
+  node_store_init();
   display_service_init();
+  ina219_init();
+  wifi_button_init();
 
   wifi_init();
+  esp_task_wdt_reset();
   state.wifi = wifi_is_connected();
 
   // LED Rojo: ON si no hay WiFi (STA) o siempre en modo AP (sin internet)
@@ -55,8 +64,6 @@ void app_init() {
   if (wifi_is_ap_active()) {
     display_show_ap_mode(AP_SSID, wifi_get_ip().c_str());
     delay(3000);
-  } else {
-    wifi_button_init();
   }
 
   web_service_init();
@@ -215,6 +222,7 @@ void app_loop() {
     wifi_button_check();
     lora_check();
     router_loop();
+    command_dispatcher_loop();
     return;
   }
 
@@ -288,7 +296,7 @@ void app_loop() {
       }
       if (now - state.last_stats > 30000) {
         state.last_stats = now;
-        mqtt_publish_stats(router_packets, router_crc_errors, stored_node_count);
+        mqtt_publish_stats(router_packets, router_crc_errors, node_store_count());
       }
     }
   } else {
@@ -309,4 +317,5 @@ void app_loop() {
   }
 
   router_loop();
+  command_dispatcher_loop();
 }

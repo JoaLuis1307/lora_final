@@ -39,6 +39,7 @@ static float accumulated_mah = 0.0f;
 static float accumulated_mwh = 0.0f;
 static unsigned long last_update_ms = 0;
 static bool first_update = true;
+static float initial_charge_mah = 0.0f;
 
 // =====================================================
 // INTERPOLACION PIECEWISE
@@ -50,7 +51,6 @@ float battery_voltage_to_percent(float voltage_v) {
   for (int i = 0; i < TABLE_SIZE - 1; i++) {
     if (voltage_v <= VOLTAGE_TABLE[i] && voltage_v >= VOLTAGE_TABLE[i + 1]) {
       float span_v = VOLTAGE_TABLE[i] - VOLTAGE_TABLE[i + 1];
-      float span_soc = SOC_TABLE[i] - SOC_TABLE[i + 1];
       if (span_v < 0.001f) return SOC_TABLE[i];
       float ratio = (VOLTAGE_TABLE[i] - voltage_v) / span_v;
       return SOC_TABLE[i] + ratio * (SOC_TABLE[i + 1] - SOC_TABLE[i]);
@@ -79,10 +79,15 @@ void battery_service_init() {
   accumulated_mwh = 0.0f;
   last_update_ms = millis();
   first_update = true;
+  initial_charge_mah = 0.0f;
 }
 
 void battery_service_update(float voltage_v, float current_ma, float power_mw) {
+  if (!isfinite(voltage_v) || !isfinite(current_ma) || !isfinite(power_mw) || voltage_v <= 0) return;
   unsigned long now = millis();
+  if (first_update) {
+    initial_charge_mah = battery_estimate_remaining_mah(voltage_v);
+  }
 
   // --- Coulomb counting ---
   if (!first_update) {
@@ -90,16 +95,20 @@ void battery_service_update(float voltage_v, float current_ma, float power_mw) {
     // Sanity: solo integrar si dt < 60 segundos (evita saltos grandes)
     if (dt_ms > 0 && dt_ms < 60000) {
       float dt_h = dt_ms / 3600000.0f;
-      float abs_current = fabsf(current_ma);
-      accumulated_mah += abs_current * dt_h;
-      accumulated_mwh += fabsf(power_mw) * dt_h;
+      // INA219: positivo descarga, negativo carga. La carga repone capacidad.
+      accumulated_mah += current_ma * dt_h;
+      accumulated_mwh += (current_ma < 0 ? -fabsf(power_mw) : fabsf(power_mw)) * dt_h;
     }
   }
   first_update = false;
   last_update_ms = now;
 
   // Clamp accumulators
-  if (accumulated_mah > BATT_CAPACITY_MAH) accumulated_mah = BATT_CAPACITY_MAH;
+  if (accumulated_mah > initial_charge_mah) accumulated_mah = initial_charge_mah;
+  if (accumulated_mah < initial_charge_mah - BATT_CAPACITY_MAH) {
+    accumulated_mah = initial_charge_mah - BATT_CAPACITY_MAH;
+  }
+  if (accumulated_mwh < 0) accumulated_mwh = 0;
   if (accumulated_mwh > BATT_CAPACITY_MAH * BATT_FULL_V) {
     accumulated_mwh = BATT_CAPACITY_MAH * BATT_FULL_V;
   }
@@ -108,8 +117,9 @@ void battery_service_update(float voltage_v, float current_ma, float power_mw) {
   float soc_volt = battery_voltage_to_percent(voltage_v);
 
   // --- SOC por Coulomb counting ---
-  float remaining_cl = BATT_CAPACITY_MAH - accumulated_mah;
+  float remaining_cl = initial_charge_mah - accumulated_mah;
   if (remaining_cl < 0) remaining_cl = 0;
+  if (remaining_cl > BATT_CAPACITY_MAH) remaining_cl = BATT_CAPACITY_MAH;
   float soc_cl = (remaining_cl / BATT_CAPACITY_MAH) * 100.0f;
 
   // --- Blend adaptativo ---
@@ -118,9 +128,9 @@ void battery_service_update(float voltage_v, float current_ma, float power_mw) {
   // Alto consumo (> 500mA): confiar mas en Coulomb counting
   //   (la caida de voltaje por IR interna sesga el OCV)
   float soc;
-  if (current_ma < 5.0f) {
+  if (fabsf(current_ma) < 5.0f) {
     soc = soc_volt * 0.85f + soc_cl * 0.15f;
-  } else if (current_ma < 500.0f) {
+  } else if (fabsf(current_ma) < 500.0f) {
     soc = soc_volt * 0.5f + soc_cl * 0.5f;
   } else {
     soc = soc_volt * 0.2f + soc_cl * 0.8f;
@@ -146,7 +156,7 @@ void battery_service_update(float voltage_v, float current_ma, float power_mw) {
   current_status.soc_voltage_percent = soc_volt;
   current_status.soc_coulomb_percent = soc_cl;
   current_status.remaining_mah       = remaining_mah;
-  current_status.consumed_mah        = accumulated_mah;
+  current_status.consumed_mah        = fmaxf(0.0f, accumulated_mah);
   current_status.runtime_min         = runtime_min;
   current_status.runtime_hours       = runtime_hours;
   current_status.energy_consumed_mwh = accumulated_mwh;

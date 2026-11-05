@@ -10,6 +10,7 @@ void node_config_load();
 void node_config_save();
 const char* node_config_get_id();
 int node_config_get_interval();
+void node_config_set_interval(unsigned long interval);
 int node_config_get_lora_freq();
 int node_config_get_deep_sleep();
 uint8_t node_config_get_sensor_mask();

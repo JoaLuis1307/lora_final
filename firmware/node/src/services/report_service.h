@@ -4,6 +4,6 @@
 #include <Arduino.h>
 
 void report_init();
-void report_send();
+bool report_send();
 
 #endif

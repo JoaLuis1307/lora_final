@@ -15,6 +15,9 @@ static int btn_state = 0;  // 0=esperando, 1=primer pulso, 2=esperando segundo
 static unsigned long btn_timer = 0;
 static bool last_btn_raw = false;
 static unsigned long last_btn_change = 0;
+static bool stable_pressed = false;
+static bool confirm_armed = false;
+static bool confirm_pressed = false;
 
 // Modo confirmacion
 static bool confirm_mode = false;
@@ -123,6 +126,8 @@ void wifi_button_init() {
   btn_state = 0;
   confirm_mode = false;
   last_btn_raw = false;
+  stable_pressed = false;
+  confirm_armed = false;
   last_btn_change = millis();
   Serial.print("Boton GPIO ");
   Serial.print(BUTTON_PIN);
@@ -141,19 +146,13 @@ static bool read_button_stable() {
   }
 
   // Necesita estar estable por 30ms
-  return (now - last_btn_change > 30) && raw;
+  if (now - last_btn_change >= 30) stable_pressed = raw;
+  return stable_pressed;
 }
 
 // Detectar pulsacion larga (3 segundos)
 static bool check_long_press() {
-  if (digitalRead(BUTTON_PIN) == HIGH) return false;
-
-  unsigned long start = millis();
-  while (digitalRead(BUTTON_PIN) == LOW) {
-    if (millis() - start > 3000) return true;
-    delay(50);
-  }
-  return false;
+  return stable_pressed && millis() - last_btn_change >= 3000;
 }
 
 // Llamar desde app_loop() cada ciclo
@@ -179,6 +178,7 @@ void wifi_button_check() {
     if (check_long_press()) {
       Serial.println("PULSACION LARGA -> Cancelando confirmacion");
       confirm_mode = false;
+      btn_state = 3;
     }
     return;
   }
@@ -198,8 +198,8 @@ void wifi_button_check() {
         btn_state = 2;
         btn_timer = now;
       }
-      if (now - btn_timer > 800) {
-        btn_state = 0;
+      if (pressed && now - btn_timer > 800) {
+        btn_state = 3;
       }
       break;
 
@@ -207,12 +207,17 @@ void wifi_button_check() {
       if (pressed) {
         Serial.println("Boton: pulso 2 -> DOBLE PULSACION!");
         confirm_mode = true;
+        confirm_armed = false;
+        confirm_pressed = false;
         confirm_timer = now;
         btn_state = 0;
       }
-      if (now - btn_timer > 1500) {
+      if (now - btn_timer > BUTTON_DOUBLE_MS) {
         btn_state = 0;
       }
+      break;
+    case 3:
+      if (!pressed) btn_state = 0;
       break;
   }
 }
@@ -255,7 +260,10 @@ bool wifi_handle_confirm() {
   }
 
   // Una pulsacion simple para confirmar
-  if (read_button_stable()) {
+  bool pressed = read_button_stable();
+  if (!pressed) confirm_armed = true;
+  if (confirm_armed && pressed) confirm_pressed = true;
+  if (confirm_pressed && !pressed) {
     Serial.println("CONFIRMADO -> Entrando modo AP!");
     confirm_mode = false;
     request_ap_mode();

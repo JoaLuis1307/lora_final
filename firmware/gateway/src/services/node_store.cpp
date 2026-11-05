@@ -1,255 +1,146 @@
 #include "node_store.h"
-#include "parser_service.h"
-#include <Preferences.h>
+#include "../storage/node_repository.h"
+#include <ArduinoJson.h>
+#include <cmath>
 
-NodeInfo stored_nodes[MAX_STORED_NODES];
-int stored_node_count = 0;
-
-// Whitelist de nodos permitidos (almacenada en NVS)
-static char allowed_nodes[MAX_ALLOWED_NODES][16];
-static int allowed_count = 0;
-static Preferences node_prefs;
-
+namespace {
+gateway::NodeRegistry registry;
+bool storage_ok = true;
+size_t registrations(gateway::Registration* output, const char* skip = nullptr) {
+  size_t count = 0;
+  for (size_t i = 0; i < registry.size(); ++i) {
+    const auto& node = *registry.at(i);
+    if (!node.registered || (skip && strcmp(skip, node.id) == 0)) continue;
+    output[count] = gateway::Registration{};
+    memcpy(output[count].id, node.id, sizeof(node.id));
+    output[count++].interval_ms = node.expected_interval_ms;
+  }
+  return count;
+}
+void serialize_node(JsonObject out, const gateway::NodeRecord& n, uint32_t now) {
+  const auto state = gateway::NodeRegistry::state(n, now);
+  out["id"] = n.id; out["state"] = gateway::NodeRegistry::state_name(state);
+  out["device_uid"] = n.device_uid;
+  out["active"] = state == gateway::NodeState::Online || state == gateway::NodeState::Degraded;
+  out["seen"] = n.seen; out["whitelisted"] = n.registered;
+  out["expected_interval_ms"] = n.expected_interval_ms;
+  out["protocol_version"] = n.protocol_version; out["sleeping"] = n.sleeping;
+  out["last_seen_sec"] = n.seen ? eco::elapsed(now, n.last_seen_ms) / 1000 : 0;
+  out["sequence"] = n.sequence; out["session"] = n.session;
+  out["received"] = n.received; out["duplicates"] = n.duplicates;
+  out["out_of_order"] = n.out_of_order; out["missed"] = n.missed; out["restarts"] = n.restarts;
+  out["rssi"] = n.rssi; out["snr"] = n.snr;
+  out["air_quality"] = n.air_quality; out["ultrasonic_cm"] = n.ultrasonic_cm; out["tof_cm"] = n.tof_cm;
+  out["obstacle"] = n.obstacle; out["latitude"] = n.latitude; out["longitude"] = n.longitude;
+  out["altitude"] = n.altitude; out["satellites"] = n.satellites;
+  out["battery"] = n.battery; out["battery_pct"] = n.battery_pct;
+  out["batt_current_ma"] = n.batt_current_ma; out["batt_power_mw"] = n.batt_power_mw;
+  out["batt_remaining_mah"] = n.batt_remaining_mah; out["batt_consumed_mah"] = n.batt_consumed_mah;
+  out["batt_runtime_min"] = n.batt_runtime_min;
+  out["batt_energy_consumed_mwh"] = n.batt_energy_consumed_mwh; out["batt_energy_total_mwh"] = n.batt_energy_total_mwh;
+  out["batt_low"] = n.batt_low; out["batt_critical"] = n.batt_critical;
+}
+}
 void node_store_init() {
-  stored_node_count = 0;
-  memset(stored_nodes, 0, sizeof(stored_nodes));
-  node_whitelist_init();
+  registry.reset();
+  gateway::Registration records[gateway::kMaxNodes] = {};
+  size_t count = 0;
+  const auto result = gateway::load_registrations(records, count);
+  storage_ok = result != gateway::RepositoryResult::Corrupt && result != gateway::RepositoryResult::Unavailable;
+  for (size_t i = 0; i < count; ++i) registry.register_node(records[i].id, records[i].interval_ms);
+  if (!storage_ok) Serial.println("[NODES] Registro NVS no disponible o corrupto");
 }
-
-static int find_node(const char* id) {
-  for (int i = 0; i < stored_node_count; i++) {
-    if (strcmp(stored_nodes[i].id, id) == 0) return i;
+size_t node_store_count() { return registry.size(); }
+const gateway::NodeRecord* node_store_at(size_t index) { return registry.at(index); }
+const gateway::NodeRecord* node_store_find(const char* id) { return registry.find(id); }
+bool node_store_storage_ok() { return storage_ok; }
+bool node_id_is_valid(const char* id) { return eco::valid_node_id(id); }
+gateway::Observation node_store_update(const char* id, const String& json, int rssi, float snr) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc.is<JsonObject>()) return gateway::Observation::Invalid;
+  for (const char* key : {"air_quality", "ultrasonic_cm", "tof_cm", "latitude", "longitude", "altitude", "satellites",
+       "battery", "battery_pct", "batt_current_ma", "batt_power_mw", "batt_remaining_mah", "batt_consumed_mah",
+       "batt_runtime_min", "batt_energy_consumed_mwh", "batt_energy_total_mwh"}) {
+    if (!doc[key].isNull() && (!doc[key].is<double>() || !std::isfinite(doc[key].as<double>()))) return gateway::Observation::Invalid;
   }
-  return -1;
-}
-
-void node_store_update(const char* node_id, const String& json, int rssi, float snr) {
-  int idx = find_node(node_id);
-  if (idx < 0) {
-    if (stored_node_count >= MAX_STORED_NODES) return;
-    idx = stored_node_count++;
-    memset(&stored_nodes[idx], 0, sizeof(NodeInfo));
-    strncpy(stored_nodes[idx].id, node_id, sizeof(stored_nodes[idx].id) - 1);
+  for (const char* key : {"sleeping", "obstacle", "batt_low", "batt_critical"}) {
+    if (!doc[key].isNull() && !doc[key].is<bool>() &&
+        (!doc[key].is<uint8_t>() || doc[key].as<uint8_t>() > 1)) return gateway::Observation::Invalid;
   }
-
-  NodeInfo& n = stored_nodes[idx];
-  String val;
-
-  val = parser_extract_value(json.c_str(), "air_quality");
-  if (val.length() > 0) n.air_quality = val.toInt();
-
-  val = parser_extract_value(json.c_str(), "ultrasonic_cm");
-  if (val.length() > 0) n.ultrasonic_cm = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "tof_cm");
-  if (val.length() > 0) n.tof_cm = val.toInt();
-
-  val = parser_extract_value(json.c_str(), "obstacle");
-  if (val.length() > 0) n.obstacle = val.toInt() != 0;
-
-  val = parser_extract_value(json.c_str(), "altitude");
-  if (val.length() > 0) n.altitude = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "latitude");
-  if (val.length() > 0) n.latitude = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "longitude");
-  if (val.length() > 0) n.longitude = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "satellites");
-  if (val.length() > 0) n.satellites = val.toInt();
-
-  val = parser_extract_value(json.c_str(), "battery");
-  if (val.length() > 0) n.battery = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "battery_pct");
-  if (val.length() > 0) n.battery_pct = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_current_ma");
-  if (val.length() > 0) n.batt_current_ma = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_power_mw");
-  if (val.length() > 0) n.batt_power_mw = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_remaining_mah");
-  if (val.length() > 0) n.batt_remaining_mah = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_consumed_mah");
-  if (val.length() > 0) n.batt_consumed_mah = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_runtime_min");
-  if (val.length() > 0) n.batt_runtime_min = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_energy_consumed_mwh");
-  if (val.length() > 0) n.batt_energy_consumed_mwh = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_energy_total_mwh");
-  if (val.length() > 0) n.batt_energy_total_mwh = val.toFloat();
-
-  val = parser_extract_value(json.c_str(), "batt_low");
-  if (val.length() > 0) n.batt_low = val.toInt() != 0;
-
-  val = parser_extract_value(json.c_str(), "batt_critical");
-  if (val.length() > 0) n.batt_critical = val.toInt() != 0;
-
-  val = parser_extract_value(json.c_str(), "sequence");
-  if (val.length() > 0) n.sequence = val.toInt();
-
-  n.rssi = rssi;
-  n.snr = snr;
-  n.last_seen = millis();
-  n.active = true;
-}
-
-void node_store_touch(const char* node_id) {
-  int idx = find_node(node_id);
-  if (idx >= 0) {
-    stored_nodes[idx].last_seen = millis();
-    stored_nodes[idx].active = true;
+  for (const char* key : {"sequence", "source_timestamp_ms", "session", "report_interval_ms", "protocol_version", "device_uid_high", "device_uid_low"}) {
+    if (!doc[key].isNull() && !doc[key].is<uint32_t>()) return gateway::Observation::Invalid;
   }
+  if (!doc["protocol_version"].isNull() && (doc["protocol_version"].as<uint32_t>() < 1 || doc["protocol_version"].as<uint32_t>() > eco::kProtocolVersion)) return gateway::Observation::Invalid;
+  if (!doc["report_interval_ms"].isNull() && (doc["report_interval_ms"].as<uint32_t>() < eco::kMinIntervalMs || doc["report_interval_ms"].as<uint32_t>() > eco::kMaxIntervalMs)) return gateway::Observation::Invalid;
+  gateway::TelemetryIdentity identity;
+  identity.has_sequence = !doc["sequence"].isNull();
+  if (identity.has_sequence && !doc["sequence"].is<uint32_t>()) return gateway::Observation::Invalid;
+  identity.sequence = doc["sequence"] | 0UL; identity.source_ms = doc["source_timestamp_ms"] | 0UL;
+  identity.session = doc["session"] | 0UL; identity.interval_ms = doc["report_interval_ms"] | 0UL;
+  identity.protocol_version = doc["protocol_version"] | 1;
+  identity.sleeping = doc["sleeping"].is<bool>() ? doc["sleeping"].as<bool>() : (doc["sleeping"] | 0) != 0;
+  const auto result = registry.observe(id, identity, millis(), rssi, snr);
+  if (result != gateway::Observation::Accepted) return result;
+  auto& n = *registry.telemetry_target(id);
+  if (!doc["device_uid_high"].isNull() && !doc["device_uid_low"].isNull()) {
+    snprintf(n.device_uid, sizeof(n.device_uid), "%08lX%08lX",
+      (unsigned long)doc["device_uid_high"].as<uint32_t>(), (unsigned long)doc["device_uid_low"].as<uint32_t>());
+  }
+  // Una sola deserializacion por paquete.
+#define UPDATE_FIELD(member, key) if (!doc[key].isNull()) n.member = doc[key].as<decltype(n.member)>()
+  UPDATE_FIELD(air_quality, "air_quality"); UPDATE_FIELD(ultrasonic_cm, "ultrasonic_cm");
+  UPDATE_FIELD(tof_cm, "tof_cm"); UPDATE_FIELD(obstacle, "obstacle");
+  UPDATE_FIELD(latitude, "latitude"); UPDATE_FIELD(longitude, "longitude");
+  UPDATE_FIELD(altitude, "altitude"); UPDATE_FIELD(satellites, "satellites");
+  UPDATE_FIELD(battery, "battery"); UPDATE_FIELD(battery_pct, "battery_pct");
+  UPDATE_FIELD(batt_current_ma, "batt_current_ma"); UPDATE_FIELD(batt_power_mw, "batt_power_mw");
+  UPDATE_FIELD(batt_remaining_mah, "batt_remaining_mah"); UPDATE_FIELD(batt_consumed_mah, "batt_consumed_mah");
+  UPDATE_FIELD(batt_runtime_min, "batt_runtime_min");
+  UPDATE_FIELD(batt_energy_consumed_mwh, "batt_energy_consumed_mwh"); UPDATE_FIELD(batt_energy_total_mwh, "batt_energy_total_mwh");
+  UPDATE_FIELD(batt_low, "batt_low"); UPDATE_FIELD(batt_critical, "batt_critical");
+#undef UPDATE_FIELD
+  return result;
 }
-
+void node_store_touch(const char* id, int rssi, float snr) { registry.touch(id, millis(), rssi, snr); }
 String node_store_get_json() {
-  String json = "[";
-  for (int i = 0; i < stored_node_count; i++) {
-    if (i > 0) json += ",";
-    NodeInfo& n = stored_nodes[i];
-    unsigned long ago = (millis() - n.last_seen) / 1000;
-
-    json += "{";
-    json += "\"id\":\"" + String(n.id) + "\"";
-    json += ",\"air_quality\":" + String(n.air_quality);
-    json += ",\"ultrasonic_cm\":" + String(n.ultrasonic_cm, 1);
-    json += ",\"tof_cm\":" + String(n.tof_cm);
-    json += ",\"obstacle\":" + String(n.obstacle ? "true" : "false");
-    json += ",\"latitude\":" + String(n.latitude, 6);
-    json += ",\"longitude\":" + String(n.longitude, 6);
-    json += ",\"altitude\":" + String(n.altitude, 1);
-    json += ",\"satellites\":" + String(n.satellites);
-    json += ",\"battery\":" + String(n.battery, 2);
-    json += ",\"battery_pct\":" + String(n.battery_pct, 1);
-    json += ",\"batt_current_ma\":" + String(n.batt_current_ma, 1);
-    json += ",\"batt_power_mw\":" + String(n.batt_power_mw, 0);
-    json += ",\"batt_remaining_mah\":" + String(n.batt_remaining_mah, 0);
-    json += ",\"batt_consumed_mah\":" + String(n.batt_consumed_mah, 1);
-    json += ",\"batt_runtime_min\":" + String(n.batt_runtime_min, 0);
-    json += ",\"batt_energy_consumed_mwh\":" + String(n.batt_energy_consumed_mwh, 1);
-    json += ",\"batt_energy_total_mwh\":" + String(n.batt_energy_total_mwh, 0);
-    json += ",\"batt_low\":" + String(n.batt_low ? "true" : "false");
-    json += ",\"batt_critical\":" + String(n.batt_critical ? "true" : "false");
-    json += ",\"rssi\":" + String(n.rssi);
-    json += ",\"snr\":" + String(n.snr, 1);
-    json += ",\"sequence\":" + String(n.sequence);
-    json += ",\"last_seen_sec\":" + String(ago);
-    json += ",\"active\":" + String((ago < 60) ? "true" : "false");
-    json += ",\"whitelisted\":" + String(node_whitelist_is_allowed(n.id) ? "true" : "false");
-    json += "}";
-  }
-  json += "]";
-  return json;
+  JsonDocument doc;
+  JsonArray nodes = doc.to<JsonArray>();
+  for (size_t i = 0; i < registry.size(); ++i) serialize_node(nodes.add<JsonObject>(), *registry.at(i), millis());
+  String json; serializeJson(doc, json); return json;
 }
-
-// ===================== WHITELIST (NVS) =====================
-
-bool node_id_is_valid(const char* node_id) {
-  if (node_id == nullptr) return false;
-  size_t len = strlen(node_id);
-  if (len == 0 || len > 15) return false;
-  for (size_t i = 0; i < len; i++) {
-    char c = node_id[i];
-    if (c == ',' || c == '|' || c == '/' || c == '+' || c == '#' ||
-        c == ' ' || c == '\t' || c == '\r' || c == '\n') return false;
-  }
-  return true;
+bool node_whitelist_add(const char* id) {
+  if (!eco::valid_node_id(id) || node_whitelist_is_allowed(id)) return false;
+  gateway::Registration records[gateway::kMaxNodes] = {};
+  size_t count = registrations(records);
+  if (count == gateway::kMaxNodes) return false;
+  const auto* discovered = registry.find(id);
+  const uint32_t interval = discovered ? discovered->expected_interval_ms : gateway::kDefaultIntervalMs;
+  memcpy(records[count].id, id, strlen(id) + 1); records[count++].interval_ms = interval;
+  if (!(storage_ok = gateway::save_registrations(records, count))) return false;
+  return registry.register_node(id, interval);
 }
-
-void node_whitelist_init() {
-  node_prefs.begin("nodes", true);
-  allowed_count = node_prefs.getInt("count", 0);
-  if (allowed_count > MAX_ALLOWED_NODES) allowed_count = MAX_ALLOWED_NODES;
-  for (int i = 0; i < allowed_count; i++) {
-    String key = "n" + String(i);
-    strncpy(allowed_nodes[i], node_prefs.getString(key.c_str(), "").c_str(), 15);
-    allowed_nodes[i][15] = '\0';
-  }
-  node_prefs.end();
-
-  Serial.println("[NODES] Whitelist cargada: " + String(allowed_count) + " nodos");
-  for (int i = 0; i < allowed_count; i++) {
-    Serial.println("  [" + String(i) + "] " + String(allowed_nodes[i]));
-  }
+bool node_whitelist_remove(const char* id) {
+  if (!node_whitelist_is_allowed(id)) return false;
+  gateway::Registration records[gateway::kMaxNodes] = {};
+  const size_t count = registrations(records, id);
+  if (!(storage_ok = gateway::save_registrations(records, count))) return false;
+  return registry.unregister_node(id);
 }
-
-static void whitelist_save() {
-  node_prefs.begin("nodes", false);
-  node_prefs.putInt("count", allowed_count);
-  for (int i = 0; i < allowed_count; i++) {
-    String key = "n" + String(i);
-    node_prefs.putString(key.c_str(), allowed_nodes[i]);
-  }
-  node_prefs.end();
+bool node_store_set_interval(const char* id, uint32_t interval_ms) {
+  if (!node_whitelist_is_allowed(id) || interval_ms < eco::kMinIntervalMs || interval_ms > eco::kMaxIntervalMs) return false;
+  gateway::Registration records[gateway::kMaxNodes] = {};
+  const size_t count = registrations(records);
+  for (size_t i = 0; i < count; ++i) if (strcmp(records[i].id, id) == 0) records[i].interval_ms = interval_ms;
+  if (!(storage_ok = gateway::save_registrations(records, count))) return false;
+  return registry.set_interval(id, interval_ms);
 }
-
-bool node_whitelist_add(const char* node_id) {
-  if (!node_id_is_valid(node_id)) return false;
-
-  // Verificar si ya existe
-  for (int i = 0; i < allowed_count; i++) {
-    if (strcmp(allowed_nodes[i], node_id) == 0) return false;
-  }
-
-  if (allowed_count >= MAX_ALLOWED_NODES) return false;
-
-  strncpy(allowed_nodes[allowed_count], node_id, 15);
-  allowed_nodes[allowed_count][15] = '\0';
-  allowed_count++;
-  whitelist_save();
-
-  Serial.println("[NODES] Nodo agregado: " + String(node_id) + " (total: " + String(allowed_count) + ")");
-  return true;
-}
-
-bool node_whitelist_remove(const char* node_id) {
-  if (!node_id) return false;
-
-  for (int i = 0; i < allowed_count; i++) {
-    if (strcmp(allowed_nodes[i], node_id) == 0) {
-      // Mover el ultimo sobre este
-      for (int j = i; j < allowed_count - 1; j++) {
-        strncpy(allowed_nodes[j], allowed_nodes[j + 1], 15);
-        allowed_nodes[j][15] = '\0';
-      }
-      allowed_count--;
-      memset(allowed_nodes[allowed_count], 0, 16);
-      whitelist_save();
-
-      Serial.println("[NODES] Nodo eliminado: " + String(node_id) + " (total: " + String(allowed_count) + ")");
-      return true;
-    }
-  }
-  return false;
-}
-
-bool node_whitelist_is_allowed(const char* node_id) {
-  if (!node_id || strlen(node_id) == 0) return false;
-  if (allowed_count == 0) return true; // Si la lista esta vacia, permitir todos
-
-  for (int i = 0; i < allowed_count; i++) {
-    if (strcmp(allowed_nodes[i], node_id) == 0) return true;
-  }
-  return false;
-}
-
+bool node_store_forget(const char* id) { return eco::valid_node_id(id) && registry.forget(id); }
+bool node_whitelist_is_allowed(const char* id) { const auto* node = registry.find(id); return node && node->registered; }
+int node_whitelist_count() { int count = 0; for (size_t i = 0; i < registry.size(); ++i) count += registry.at(i)->registered; return count; }
 String node_whitelist_get_json() {
-  String json = "{\"nodes\":[";
-  for (int i = 0; i < allowed_count; i++) {
-    if (i > 0) json += ",";
-    json += "\"" + String(allowed_nodes[i]) + "\"";
-  }
-  json += "],\"count\":" + String(allowed_count) + ",\"max\":" + String(MAX_ALLOWED_NODES) + "}";
-  return json;
-}
-
-int node_whitelist_count() {
-  return allowed_count;
+  JsonDocument doc;
+  JsonArray nodes = doc["nodes"].to<JsonArray>();
+  for (size_t i = 0; i < registry.size(); ++i) if (registry.at(i)->registered) nodes.add(registry.at(i)->id);
+  doc["count"] = nodes.size(); doc["max"] = gateway::kMaxNodes; doc["storage_ok"] = storage_ok;
+  String json; serializeJson(doc, json); return json;
 }

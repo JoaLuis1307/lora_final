@@ -5,7 +5,7 @@
 DisplayMode display_mode = DISP_STATUS;
 
 static TelemetryDisplay last_td = {};
-static SignalDisplay last_sig = {0, 0, 0};
+static SignalDisplay last_sig = {};
 static bool last_wifi = false;
 static bool last_mqtt = false;
 static bool last_lora = false;
@@ -44,7 +44,7 @@ void display_show_confirm_prompt(unsigned long seconds_left) {
   oled_println(0, 18, "Pulse para entrar");
   oled_println(0, 30, "en configuracion");
   oled_println(0, 44, "Largo=Cancelar");
-  char buf[16];
+  char buf[24];
   snprintf(buf, sizeof(buf), "Tiempo: %lus", seconds_left);
   oled_println(80, 0, buf);
   oled_render();
@@ -95,7 +95,7 @@ void display_next_mode() {
 void display_render() {
   oled_clear();
 
-  char header[16];
+  char header[40];
   snprintf(header, sizeof(header), "=== MODO %d/%d ===", display_mode + 1, DISP_COUNT);
   oled_println(0, 0, header);
   oled_line(0, 10, 127, 10);

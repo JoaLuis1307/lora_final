@@ -7,12 +7,16 @@ float lora_last_snr = 0;
 float lora_noise_floor = 0;
 unsigned long lora_tx_count = 0;
 unsigned long lora_rx_count = 0;
+uint64_t lora_tx_bytes = 0, lora_rx_bytes = 0;
+unsigned long lora_tx_rejected = 0;
+size_t lora_last_tx_bytes = 0, lora_last_rx_bytes = 0;
 
 int lora_curr_sf = LORA_SPREADING_FACTOR;
 long lora_curr_bw = LORA_BANDWIDTH_HZ;
 int lora_curr_cr = LORA_CODING_RATE;
 int lora_curr_txp = LORA_TX_POWER_DBM;
 uint8_t lora_curr_sync = LORA_SYNC_WORD;
+static float lora_freq_hz = LORA_FREQ;
 
 static void lora_apply_config() {
   LoRa.setSpreadingFactor(constrain(lora_curr_sf, 7, 12));
@@ -25,6 +29,10 @@ static void lora_apply_config() {
 }
 
 void lora_reconfigure(float freq_hz, int sf, long bw_hz, int cr, int txp, uint8_t sync) {
+  if (freq_hz >= (float)LORA_FREQ_MIN_MHZ * 1000000.0f &&
+      freq_hz <= (float)LORA_FREQ_MAX_MHZ * 1000000.0f) {
+    lora_freq_hz = freq_hz;
+  }
   if (sf >= 7 && sf <= 12) lora_curr_sf = sf;
   if (bw_hz == 62500 || bw_hz == 125000 || bw_hz == 250000 || bw_hz == 500000) lora_curr_bw = bw_hz;
   if (cr >= 5 && cr <= 8) lora_curr_cr = cr;
@@ -33,10 +41,7 @@ void lora_reconfigure(float freq_hz, int sf, long bw_hz, int cr, int txp, uint8_
 
   if (lora_ready) {
     LoRa.idle();
-    if (freq_hz >= (float)LORA_FREQ_MIN_MHZ * 1000000.0f &&
-        freq_hz <= (float)LORA_FREQ_MAX_MHZ * 1000000.0f) {
-      LoRa.setFrequency((long)freq_hz);
-    }
+    LoRa.setFrequency((long)lora_freq_hz);
     lora_apply_config();
     LoRa.receive();
     Serial.printf("Nodo LoRa PHY reconfigurado -> %.1f MHz | SF%d | BW %ld kHz | CR 4/%d | TX %d dBm | Sync 0x%02X\n",
@@ -52,6 +57,7 @@ void lora_init(float freq_hz) {
     freq_hz = LORA_FREQ;
   }
 
+  lora_freq_hz = freq_hz;
   SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
   LoRa.setPins(LORA_CS, LORA_RST, LORA_IRQ);
 
@@ -88,12 +94,15 @@ static void lora_write_reg(uint8_t addr, uint8_t val) {
 
 bool lora_check_health() {
   uint8_t ver = lora_read_reg(0x42);
-  if (ver != 0x12) {
+  uint8_t modem_config2 = lora_read_reg(0x1E);
+  if (!lora_ready || ver != 0x12 ||
+      ((modem_config2 >> 4) & 0x0F) != lora_curr_sf ||
+      (modem_config2 & 0x04) == 0) {
     Serial.printf("LoRa nodo SPI error (RegVersion 0x%02X != 0x12), re-iniciando...\n", ver);
     LoRa.end();
     SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
     LoRa.setPins(LORA_CS, LORA_RST, LORA_IRQ);
-    lora_ready = LoRa.begin(LORA_FREQ);
+    lora_ready = LoRa.begin(lora_freq_hz);
     if (lora_ready) {
       lora_apply_config();
       LoRa.receive();
@@ -121,8 +130,9 @@ bool lora_is_channel_busy() {
   }
   uint8_t irq = lora_read_reg(0x12);
   lora_write_reg(0x12, 0xFF); // limpiar banderas
+  LoRa.receive();
 
-  return (irq & 0x01) != 0; // CadDetected (bit 0)
+  return (irq & 0x04) == 0 || (irq & 0x01) != 0; // timeout o CadDetected
 }
 
 bool lora_cad_wait_channel_free(uint32_t timeout_ms) {
@@ -151,16 +161,17 @@ float lora_read_noise() {
 
 bool lora_send(const uint8_t* data, size_t len) {
   if (!lora_ready || data == nullptr || len == 0) return false;
-  if (len > LORA_MAX_PAYLOAD) {
+  if (len > LORA_APP_MAX_PAYLOAD) {
+    ++lora_tx_rejected;
     Serial.print("LoRa TX abortado: payload ");
     Serial.print(len);
     Serial.print(" bytes > limite SX1278 (");
-    Serial.print(LORA_MAX_PAYLOAD);
+    Serial.print(LORA_APP_MAX_PAYLOAD);
     Serial.println(")");
     return false;
   }
 
-  LoRa.beginPacket();
+  if (!LoRa.beginPacket()) return false;
   size_t written = LoRa.write(data, len);
   bool ok = false;
   if (written == len) {
@@ -169,7 +180,7 @@ bool lora_send(const uint8_t* data, size_t len) {
     LoRa.idle();
     Serial.println("LoRa TX abortado: escritura incompleta");
   }
-  if (ok) lora_tx_count++;
+  if (ok) { lora_tx_count++; lora_tx_bytes += len; lora_last_tx_bytes = len; }
   LoRa.receive();
   return ok;
 }
@@ -181,7 +192,7 @@ bool lora_send(const String& data) {
 bool lora_send_with_retries(const uint8_t* data, size_t len, int max_retries) {
   for (int attempt = 0; attempt <= max_retries; attempt++) {
     if (attempt > 0) {
-      lora_cad_wait_channel_free(250);
+      if (!lora_cad_wait_channel_free(250)) continue;
     }
     if (lora_send(data, len)) return true;
 
@@ -203,7 +214,7 @@ bool lora_send_with_retries(const String& data, int max_retries) {
 }
 
 int lora_available() {
-  return LoRa.parsePacket();
+  return lora_ready ? LoRa.parsePacket() : 0;
 }
 
 String lora_read_string() {
@@ -214,5 +225,8 @@ String lora_read_string() {
   lora_last_rssi = LoRa.packetRssi();
   lora_last_snr = LoRa.packetSnr();
   lora_rx_count++;
+  lora_last_rx_bytes = msg.length();
+  lora_rx_bytes += lora_last_rx_bytes;
+  LoRa.receive();
   return msg;
 }

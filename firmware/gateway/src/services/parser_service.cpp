@@ -1,50 +1,33 @@
 #include "parser_service.h"
 #include "../../config.h"
 #include "web_service.h"
-
-static int find_key(const char* json, const char* key) {
-  String search = String("\"") + key + "\"";
-  return json ? String(json).indexOf(search) : -1;
-}
+#include <ArduinoJson.h>
+#include <cmath>
 
 bool parser_is_json(const char* raw) {
-  if (!raw || strlen(raw) < 2) return false;
-  while (*raw && isSpace(*raw)) raw++;
-  size_t len = strlen(raw);
-  while (len > 0 && isSpace(raw[len - 1])) len--;
-  return len >= 2 && raw[0] == '{' && raw[len - 1] == '}';
+  if (!raw) return false;
+  JsonDocument doc;
+  return !deserializeJson(doc, raw) && doc.is<JsonObject>();
 }
 
 String parser_extract_value(const char* json, const char* key) {
-  int pos = find_key(json, key);
-  if (pos < 0) return "";
-  String j = String(json);
-  int colon = j.indexOf(':', pos);
-  if (colon < 0) return "";
-
-  // Decidir por el primer caracter del valor, no por la proxima comilla del
-  // documento. Si el valor es numerico (ej. "mqtt_port":1883) y despues hay
-  // otro campo de texto, buscar la comilla siguiente devolvia el nombre de la
-  // clave equivocada y el puerto nunca se guardaba.
-  int start = colon + 1;
-  while (start < (int)j.length() && isSpace(j[start])) start++;
-  if (start >= (int)j.length()) return "";
-
-  if (j[start] == '"') {
-    int end = j.indexOf('"', start + 1);
-    if (end < 0) return "";
-    return j.substring(start + 1, end);
-  }
-
-  int end = start;
-  while (end < (int)j.length() && j[end] != ',' && j[end] != '}') end++;
-  String value = j.substring(start, end);
-  value.trim();
-  return value;
+  if (!json || !key) return "";
+  JsonDocument doc;
+  if (deserializeJson(doc, json) || !doc.is<JsonObject>()) return "";
+  JsonVariant value = doc[key];
+  if (value.isNull()) return "";
+  if (value.is<const char*>()) return String(value.as<const char*>());
+  String result;
+  serializeJson(value, result);
+  return result;
 }
 
 String parser_build_json(const char* key, const char* value) {
-  return "{\"" + String(key) + "\":\"" + String(value) + "\"}";
+  JsonDocument doc;
+  doc[key] = value;
+  String result;
+  serializeJson(doc, result);
+  return result;
 }
 
 String parser_compact_to_json(const String& payload) {
@@ -64,13 +47,21 @@ String parser_compact_to_json(const String& payload) {
     String key = field.substring(0, i);
     String val = field.substring(i);
 
-    if (key.length() == 0 || val.length() == 0) continue;
+    if (key.length() == 0 || val.length() == 0) return "";
+    JsonDocument number;
+    if (deserializeJson(number, val) || !number.is<double>() || !std::isfinite(number.as<double>())) return "";
 
     if (!first) json += ",";
     first = false;
 
     String json_key;
     if (key == "P")         json_key = "sequence";
+    else if (key == "PV")   json_key = "protocol_version";
+    else if (key == "IV")   json_key = "report_interval_ms";
+    else if (key == "SID")  json_key = "session";
+    else if (key == "SL")   json_key = "sleeping";
+    else if (key == "UH")   json_key = "device_uid_high";
+    else if (key == "UL")   json_key = "device_uid_low";
     else if (key == "TS")   json_key = "source_timestamp_ms";
     else if (key == "SF")   json_key = "spreading_factor";
     else if (key == "BD")   json_key = "bandwidth_hz";
@@ -102,7 +93,9 @@ String parser_compact_to_json(const String& payload) {
     else if (key == "CRC")  json_key = "crc";
     else                    json_key = key;
 
-    json += "\"" + json_key + "\":" + val;
+    String numeric_value;
+    serializeJson(number, numeric_value);
+    json += "\"" + json_key + "\":" + numeric_value;
   }
 
   json += "}";
@@ -134,7 +127,10 @@ String parser_get_data_type(const String& lora_msg) {
 }
 
 String parser_get_payload(const String& lora_msg) {
-  return parser_get_token(lora_msg, 2, '|');
+  int first = lora_msg.indexOf('|');
+  if (first < 0) return "";
+  int second = lora_msg.indexOf('|', first + 1);
+  return second < 0 ? String("") : lora_msg.substring(second + 1);
 }
 
 String parser_build_node_topic(const String& node_id, const String& data_type) {

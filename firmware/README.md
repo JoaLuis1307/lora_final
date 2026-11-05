@@ -1,5 +1,10 @@
 # ESP32 + SX1278 + MQTT -- Sistema de Monitoreo de Contenedores
 
+> **Arquitectura actual:** ver [ARQUITECTURA_FIRMWARE.md](ARQUITECTURA_FIRMWARE.md).
+> Incluye registro persistente de 16 nodos, estados por intervalo, comandos con
+> CID/ACK y protocolo V2 compatible con las tramas anteriores. Las secciones
+> históricas de este README describen la base del protocolo.
+
 Firmware del sistema de telemetria para contenedores de basura. Los nodos ESP32
 leen sensores y envian un paquete compacto por **LoRa P2P** (punto a punto, sin
 LoRaWAN) a un gateway. El gateway valida el paquete, lo convierte a JSON y lo
@@ -344,28 +349,43 @@ sesion.
 
 **Nodo:**
 - `LoRa` by Sandeep Mistry
+- `EcoLoRaCore` (biblioteca local en `firmware/libraries`; instalada en este equipo)
+- `ArduinoJson` by Benoit Blanchon (**7.x**)
 - `VL53L0X` by Pololu
 - `TinyGPSPlus` by Mikal Hart
 - `Adafruit INA219` (segun el driver incluido)
 
 **Gateway:**
 - `LoRa` by Sandeep Mistry
+- `EcoLoRaCore` (biblioteca local en `firmware/libraries`; instalada en este equipo)
+- `ArduinoJson` by Benoit Blanchon (**7.x**)
 - `PubSubClient` by Nick O'Leary
 - `Adafruit SSD1306`
 - `Adafruit GFX`
 
 ### 6.3 Compilar y subir
 
+Compilacion y pruebas desde la raiz del repositorio:
+
+```powershell
+./firmware/scripts/build.ps1 -RunTests
+```
+
+En otros equipos, Arduino IDE puede instalar la biblioteca compartida desde
+`firmware/build/EcoLoRaCore.zip`, generado por ese script.
+
 **Nodo:**
 
 1. Abrir `firmware/node/node.ino` en Arduino IDE.
-2. Seleccionar placa `ESP32S3 Dev Module` (o la ESP32 usada).
+2. Seleccionar placa `ESP32 Dev Module`: el pinout actual del nodo es para
+   **ESP32 clasico** (incluye GPIO 22, 23 y 25, que no existen en el ESP32-S3).
 3. Verificar y subir.
 4. Abrir monitor serial a 115200 baud.
 
 **Gateway:**
 
 1. Abrir `firmware/gateway/gateway.ino`.
+   Seleccionar **ESP32S3 Dev Module**, con USB CDC On Boot habilitado.
 2. Editar `firmware/gateway/config.h` con WiFi y broker, o configurar por la
    web del gateway.
 3. Verificar y subir.
@@ -992,7 +1012,7 @@ Para compilar y cargar el firmware sin advertencias ni fallos de enlace, se debe
 
 ### 16.1 Parámetros de Placa en Arduino IDE
 * **Gestor de Tarjetas:** `esp32` by Espressif Systems (versión recomendada: `2.0.14` o superior `3.x`).
-* **Placa seleccionada:** `ESP32S3 Dev Module` (para gateway y nodos basados en ESP32-S3) o `ESP32 Dev Module` (para nodos clásicos).
+* **Placa seleccionada:** `ESP32S3 Dev Module` para el gateway y `ESP32 Dev Module` para el nodo clasico con el pinout actual.
 * **Ajustes de Herramientas:**
   - **USB CDC On Boot:** `Enabled` *(Crucial en ESP32-S3 para no perder la salida por Serial)*.
   - **Flash Size:** `4MB` (o el tamaño de la placa utilizada: `8MB` / `16MB`).
@@ -1052,3 +1072,45 @@ Instalar desde el Gestor de Bibliotecas de Arduino IDE:
   `SEND_INTERVAL` (5000-3600000 ms).
 - **Sin cifrado**: LoRa P2P aqui no cifra el contenido; el CRC-8 solo detecta
   errores. No enviar datos sensibles por este enlace.
+
+## 19. Revision del firmware y pruebas de regresion
+
+Ver [REVISION_FIRMWARE.md](REVISION_FIRMWARE.md) para el detalle técnico de todos los errores corregidos y mejoras de robustez introducidas.
+La arquitectura modular actual y el modelo de control de órdenes se encuentran documentados en [ARQUITECTURA_FIRMWARE.md](ARQUITECTURA_FIRMWARE.md).
+
+Las pruebas de logica se ejecutan desde la raiz del repositorio con PowerShell:
+
+```powershell
+./firmware/tests/host/run.ps1
+```
+
+Requieren `g++` con C++17 y ArduinoJson 7.x instalado en la carpeta de librerias
+de Arduino. Se puede indicar otra ubicacion con `-ArduinoJsonPath <ruta>/src`.
+Estas pruebas compilan los servicios y drivers reales usando adaptadores de
+hardware; los ejecutables se guardan en `firmware/build/host-tests`.
+
+## 20. Mejoras de Confiabilidad y Operación Continua (Noviembre 2026)
+
+Se incorporaron mejoras esenciales para operación desatendida y monitoreo industrial:
+
+1. **Filtro de Tramas Atrasadas (`node_registry.cpp`)**:
+   - *Problema previo*: Tramas LoRa desfasadas, duplicadas o de sesiones anteriores actualizaban `last_seen_ms`, manteniendo a un nodo desconectado artificialmente marcado como `online`.
+   - *Funcionamiento*: El tiempo de conexión y las métricas solo se renuevan cuando la trama es secuencialmente aceptada (`eco::newer_sequence`) o corresponde a un reinicio legítimo. Tramas fuera de orden se descartan sin renovar el estado de actividad del nodo.
+
+2. **Protección y Backoff en Cola MQTT (`mqtt_outbox.cpp`)**:
+   - *Problema previo*: Si un paquete fallaba en `mqtt_publish()`, se reintentaba agresivamente en cada ciclo sin pausa y sin límite, bloqueando indefinidamente el resto de la cola FIFO.
+   - *Funcionamiento*: Se incorporó un límite de 3 intentos (`kMaxAttempts = 3`) y un tiempo de espera (*backoff*) de 500 ms tras fallo (`kRetryBackoffMs`). Paquetes corruptos o rechazados reiteradamente se descartan automáticamente para mantener el flujo de mensajes.
+
+3. **Validación Estricta de Cookies de Sesión (`web_service.cpp`)**:
+   - *Problema previo*: La sesión web aceptaba coincidencias parciales de subcadenas en la cabecera `Cookie`.
+   - *Funcionamiento*: La función `cookie_matches_gw_token()` aísla de forma exacta la clave `gw_token=`, verificando delimitadores `;` y comparando el token completo de forma segura.
+
+4. **Causas Explícitas en Errores de Comandos (`command_dispatcher.cpp`, `router_service.cpp`, `web_service.cpp`)**:
+   - *Problema previo*: Fallos en órdenes downlink devolvían mensajes genéricos sin indicar la causa.
+   - *Funcionamiento*: Respuestas HTTP (400, 403, 409) y publicaciones MQTT (`lora/<gw>/<nodo>/ack`) incluyen ahora el campo `"error"` y `"reason"` con la causa exacta (`"unregistered_node"`, `"node_busy"`, `"command_queue_full"`, `"ack_timeout"`, `"ttl_expired"`, `"node_revoked"`).
+
+5. **Supervisión de Hardware y Analítica en Consola Web**:
+   - *Hardware WDT*: Watchdog Timer por hardware de 30 segundos en Gateway y Nodo (`esp_task_wdt`) para recuperación automática ante bloqueos de buses SPI/I2C.
+   - *Reloj NTP en Vivo*: Sincronización horaria UTC visualizada en la barra superior de la consola web.
+   - *Telemetría de Potencia Concentrador*: Lectura no bloqueante del consumo eléctrico DC del Gateway vía I2C con sensor INA219.
+   - *Exportación CSV*: Botón de descarga directa en el navegador de telemetría consolidada de todos los nodos en formato `.csv` sin consumir memoria heap en el ESP32.

@@ -16,9 +16,9 @@
 
 #include <WiFi.h>
 
-#if DEEP_SLEEP_ENABLE
 #include "driver/rtc_io.h"
-#endif
+#include <esp_sleep.h>
+#include <esp_idf_version.h>
 
 #include <Preferences.h>
 #include <esp_task_wdt.h>
@@ -30,7 +30,12 @@ static void wdt_setup() {
     .idle_core_mask = 0,
     .trigger_panic = true,
   };
-  esp_task_wdt_reconfigure(&twdt_config);
+  esp_err_t err = esp_task_wdt_reconfigure(&twdt_config);
+  if (err == ESP_ERR_INVALID_STATE) err = esp_task_wdt_init(&twdt_config);
+  if (err != ESP_OK) {
+    Serial.printf("[WDT] No se pudo configurar: %d\n", (int)err);
+    return;
+  }
   esp_task_wdt_add(NULL);
 #else
   esp_task_wdt_init(30, true);
@@ -45,6 +50,8 @@ static NodeMode current_mode = MODE_NORMAL;
 static int single_sensor_index = 0;
 static bool menu_dirty = true;
 static bool ap_mode = false;
+static bool sleep_armed = false;
+static uint32_t sleep_since = 0;
 static Preferences app_prefs;
 
 // Distancia para el LED de nivel: usar el TOF como fuente principal y, si no
@@ -60,7 +67,6 @@ static uint16_t led_distance_mm(const SensorData& d) {
 }
 
 // Deep sleep
-#if DEEP_SLEEP_ENABLE
 static void enter_deep_sleep() {
   Serial.println("=== ENTERING DEEP SLEEP ===");
   Serial.flush();
@@ -75,21 +81,25 @@ static void enter_deep_sleep() {
   esp_deep_sleep_start();
 }
 
-static void print_wake_reason() {
+static uint32_t wake_sources() {
+#if ESP_IDF_VERSION_MAJOR >= 6
+  return esp_sleep_get_wakeup_causes();
+#else
   esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-  switch (cause) {
-    case ESP_SLEEP_WAKEUP_TIMER:
-      Serial.println("Despertado por TIMER");
-      break;
-    case ESP_SLEEP_WAKEUP_EXT0:
-      Serial.println("Despertado por BOTON");
-      break;
-    default:
-      Serial.println("Encendido normal (power-on/reset)");
-      break;
+  return cause == ESP_SLEEP_WAKEUP_UNDEFINED ? 0 : (1UL << cause);
+#endif
+}
+
+static void print_wake_reason() {
+  uint32_t sources = wake_sources();
+  if (sources & (1UL << ESP_SLEEP_WAKEUP_TIMER)) {
+    Serial.println("Despertado por TIMER");
+  } else if (sources & (1UL << ESP_SLEEP_WAKEUP_EXT0)) {
+    Serial.println("Despertado por BOTON");
+  } else {
+    Serial.println("Encendido normal (power-on/reset)");
   }
 }
-#endif
 
 static const char* sensor_names[] = {
   "INA219", "MQ135", "HC-SR04", "HW-201 IR", "VL53L0X", "NEO-6M GPS"
@@ -283,6 +293,12 @@ void app_init() {
   if (lora_ready) node_led_lora_on();
   sensor_init();
   sensor_set_mask(node_config_get_sensor_mask());
+  if (wake_sources() != 0) {
+    rtc_gpio_deinit((gpio_num_t)WAKEUP_GPIO);
+  }
+  node_button_init();
+  report_init();
+  command_init();
 
   // Verificar si se pidio modo AP por reinicio
   app_prefs.begin("node", true);
@@ -308,18 +324,13 @@ void app_init() {
   WiFi.mode(WIFI_OFF);
   WiFi.disconnect(true);
 
-  #if DEEP_SLEEP_ENABLE
   print_wake_reason();
-  rtc_gpio_pullup_en((gpio_num_t)WAKEUP_GPIO);
-  Serial.print("Deep sleep: ACTIVADO (GPIO ");
-  Serial.print(WAKEUP_GPIO);
-  Serial.println(" wakeup)");
-  #else
-  Serial.println("Deep sleep: DESACTIVADO");
-  #endif
-
-  // Inicializar boton
-  node_button_init();
+  if (node_config_get_deep_sleep()) {
+    rtc_gpio_pullup_en((gpio_num_t)WAKEUP_GPIO);
+    Serial.println("Deep sleep: ACTIVADO");
+  } else {
+    Serial.println("Deep sleep: DESACTIVADO");
+  }
 
   Serial.println("--- LECTURA INICIAL SENSORES ---");
   for (int r = 0; r < 5; r++) {
@@ -330,8 +341,9 @@ void app_init() {
   Serial.println("-------------------------------");
   Serial.println();
 
-  report_init();
-  command_init();
+  if (wake_sources() != 0) {
+    last_send = millis() - command_get_interval() - send_jitter;
+  }
 
   print_menu();
 }
@@ -351,11 +363,10 @@ void app_loop() {
     node_led_update(led_distance_mm(led_d));
 
     // Enviar datos LoRa periodicamente incluso en modo AP
-    if (now - last_send >= (unsigned long)node_config_get_interval() + send_jitter) {
+    if (now - last_send >= command_get_interval() + send_jitter) {
       last_send = now;
       send_jitter = random(0, 3000);
-      report_send();
-      node_led_lora_blink();
+      if (report_send()) node_led_lora_blink();
     }
     return;
   }
@@ -391,17 +402,17 @@ void app_loop() {
 
   switch (current_mode) {
     case MODE_NORMAL:
+      if (sleep_armed) break;
       if (now - last_send >= command_get_interval() + send_jitter) {
         last_send = now;
         send_jitter = random(0, 3000);
-        report_send();
-        node_led_lora_blink();
-
-        #if DEEP_SLEEP_ENABLE && SLEEP_AFTER_SEND
-        Serial.println("Datos enviados, entrando en deep sleep...");
-        delay(100);
-        enter_deep_sleep();
-        #endif
+        if (report_send()) {
+          node_led_lora_blink();
+          if (node_config_get_deep_sleep()) {
+            sleep_armed = true;
+            sleep_since = millis();
+          }
+        }
       }
       break;
 
@@ -418,5 +429,13 @@ void app_loop() {
         debug_single_sensor();
       }
       break;
+    default:
+      current_mode = MODE_NORMAL;
+      break;
+  }
+  if (sleep_armed && !node_config_get_deep_sleep()) sleep_armed = false;
+  if (sleep_armed && millis() - sleep_since >= NODE_COMMAND_LISTEN_MS &&
+      digitalRead(WAKEUP_GPIO) == HIGH && !command_reboot_pending()) {
+    enter_deep_sleep();
   }
 }

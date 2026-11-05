@@ -2,6 +2,7 @@
 #define DISPLAY_SERVICE_H
 
 #include <Arduino.h>
+#include <EcoLoRaProtocol.h>
 
 enum DisplayMode {
   DISP_STATUS,
@@ -13,7 +14,7 @@ enum DisplayMode {
 extern DisplayMode display_mode;
 
 struct TelemetryDisplay {
-  char node_id[8];
+  char node_id[eco::kNodeIdSize];
   float battery_v;
   float battery_pct;
   int aq;
@@ -25,7 +26,7 @@ struct TelemetryDisplay {
 };
 
 struct SignalDisplay {
-  char node_id[8];
+  char node_id[eco::kNodeIdSize];
   int rssi;
   float snr;
   unsigned long packets;

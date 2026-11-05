@@ -5,6 +5,9 @@ bool lora_alive = false;
 int lora_last_rssi = 0;
 float lora_last_snr = 0;
 unsigned long lora_tx_count = 0;
+uint64_t lora_tx_bytes = 0, lora_rx_bytes = 0;
+unsigned long lora_tx_rejected = 0;
+size_t lora_last_tx_bytes = 0, lora_last_rx_bytes = 0;
 
 int lora_curr_sf = LORA_SPREADING_FACTOR;
 long lora_curr_bw = LORA_BANDWIDTH_HZ;
@@ -94,14 +97,14 @@ static uint8_t lora_read_register(uint8_t address) {
 }
 
 // RegVersion (0x42) devuelve 0x12 en el SX1276/77/78/79: confirma que el chip
-// responde por SPI. Ademas se comprueba que ModemConfig2 (0x20) conserve el SF
+// responde por SPI. Ademas se comprueba que ModemConfig2 (0x1E) conserve el SF
 // y el CRC de radio: si el modulo se reinicia por una caida de alimentacion,
 // RegVersion sigue valiendo 0x12 pero la configuracion vuelve a los valores por
 // defecto.
 static bool lora_is_healthy() {
   if (lora_read_register(0x42) != 0x12) return false;
 
-  uint8_t modem_config2 = lora_read_register(0x20);
+  uint8_t modem_config2 = lora_read_register(0x1E);
   if (((modem_config2 >> 4) & 0x0F) != lora_curr_sf) return false;
   if ((modem_config2 & 0x04) == 0) return false; // CRC de radio apagado
   return true;
@@ -139,21 +142,22 @@ void lora_check() {
 
 bool lora_send(const uint8_t* data, size_t len) {
   if (!lora_alive || data == nullptr || len == 0) return false;
-  if (len > LORA_MAX_PAYLOAD) {
+  if (len > LORA_APP_MAX_PAYLOAD) {
+    ++lora_tx_rejected;
     Serial.print("LoRa TX abortado: payload ");
     Serial.print(len);
     Serial.print(" bytes > limite SX1278 (");
-    Serial.print(LORA_MAX_PAYLOAD);
+    Serial.print(LORA_APP_MAX_PAYLOAD);
     Serial.println(")");
     return false;
   }
 
-  LoRa.beginPacket();
+  if (!LoRa.beginPacket()) return false;
   size_t written = LoRa.write(data, len);
   bool ok = false;
   if (written == len) {
     ok = LoRa.endPacket();
-    if (ok) lora_tx_count++;
+    if (ok) { lora_tx_count++; lora_tx_bytes += len; lora_last_tx_bytes = len; }
   } else {
     // No enviar un paquete truncado: el CRC del nodo ya no cuadraria.
     LoRa.idle();
@@ -188,7 +192,7 @@ float lora_read_noise() {
 }
 
 int lora_available() {
-  return LoRa.parsePacket();
+  return lora_alive ? LoRa.parsePacket() : 0;
 }
 
 int lora_read() {
@@ -202,5 +206,8 @@ String lora_read_string() {
   }
   lora_last_rssi = LoRa.packetRssi();
   lora_last_snr = LoRa.packetSnr();
+  lora_last_rx_bytes = msg.length();
+  lora_rx_bytes += lora_last_rx_bytes;
+  LoRa.receive();
   return msg;
 }

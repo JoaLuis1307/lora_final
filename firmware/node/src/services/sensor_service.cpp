@@ -28,6 +28,7 @@ static unsigned long gps_last_activity_ms = 0;
 static uint32_t gps_last_chars = 0;
 
 void sensor_set_mask(uint8_t mask) {
+  cached_valid = false;
   for (int i = 0; i < SENSOR_COUNT; i++) {
     sensor_enabled[i] = (mask >> i) & 1;
   }
@@ -65,9 +66,8 @@ void sensor_update() {
     gps_update();
 
     uint32_t chars = gps.charsProcessed();
-    if (chars > 0) sensor_healthy[SENSOR_GPS] = true;
-
     if (chars != gps_last_chars) {
+      sensor_healthy[SENSOR_GPS] = true;
       gps_last_chars = chars;
       gps_last_activity_ms = now; // hay actividad NMEA
     } else if (now - gps_last_activity_ms >= GPS_RETRY_INTERVAL_MS) {
@@ -123,7 +123,7 @@ SensorData sensor_read_all() {
   d.batt_critical     = false;
 
   if (sensor_enabled[SENSOR_INA219] && sensor_healthy[SENSOR_INA219]) {
-    ina219_read(d.batt_voltage, d.batt_current_ma, d.batt_power_mw);
+    sensor_healthy[SENSOR_INA219] = ina219_read(d.batt_voltage, d.batt_current_ma, d.batt_power_mw);
     battery_service_update(d.batt_voltage, d.batt_current_ma, d.batt_power_mw);
     BatteryStatus bs = battery_service_get_status();
     d.batt_soc_percent        = bs.soc_percent;

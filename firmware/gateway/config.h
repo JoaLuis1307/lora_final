@@ -1,5 +1,5 @@
-#ifndef CONFIG_H
-#define CONFIG_H
+#ifndef ECO_GATEWAY_CONFIG_H
+#define ECO_GATEWAY_CONFIG_H
 
 // WiFi
 #define WIFI_SSID       "LIZBETH_CASA 2.4"
@@ -35,6 +35,7 @@
 #define LORA_SPI_SCK    12
 // El SX1278 tiene un FIFO de 256 bytes: la libreria LoRa permite 255 como maximo.
 #define LORA_MAX_PAYLOAD       255
+#define LORA_APP_MAX_PAYLOAD   220  // Limite QoS de aplicacion
 #define LORA_FREQ       433E6
 #define LORA_SPREADING_FACTOR  7
 #define LORA_BANDWIDTH_HZ      125000
@@ -66,6 +67,7 @@
 // La telemetria JSON (con GPS y todos los campos de bateria) ronda 600 bytes;
 // con 512 el publish fallaba en silencio. 1024 deja margen suficiente.
 #define MQTT_BUFFER_SIZE      1024
+#define MQTT_APP_MAX_PAYLOAD  768
 
 // AP Mode
 #define AP_SSID             "IoT-Gateway"
@@ -92,7 +94,6 @@
 #define WEB_MAX_LOGIN_ATTEMPTS 5          // Bloqueo temporal tras 5 intentos fallidos
 #define WEB_LOCKOUT_MS         30000UL    // 30 segundos de bloqueo anti fuerza bruta
 
-// Gestion de Nodos (maximo permitido en whitelist)
-#define MAX_ALLOWED_NODES   16
+// Capacidad unica del registro: src/domain/node_registry.h (kMaxNodes = 16).
 
 #endif

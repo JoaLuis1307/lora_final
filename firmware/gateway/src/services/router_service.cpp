@@ -7,105 +7,15 @@
 #include "display_service.h"
 #include "../../config.h"
 #include <time.h>
+#include <EcoLoRaProtocol.h>
+#include <ArduinoJson.h>
+#include "mqtt_outbox.h"
+#include "command_dispatcher.h"
 
 unsigned long router_packets = 0;
 unsigned long router_crc_errors = 0;
-unsigned long router_offline_buffered = 0;
-unsigned long router_offline_dropped = 0;
-
-// === RING BUFFER OFFLINE PARA MQTT ===
-#define OFFLINE_QUEUE_SIZE 64
-#define OFFLINE_TOPIC_MAX  96
-#define OFFLINE_DATA_MAX   384
-
-struct OfflinePacket {
-  char topic[OFFLINE_TOPIC_MAX];
-  char data[OFFLINE_DATA_MAX];
-};
-
-static OfflinePacket s_offline_queue[OFFLINE_QUEUE_SIZE];
-static int s_queue_head = 0;
-static int s_queue_tail = 0;
-static int s_queue_count = 0;
-
-int router_get_offline_queue_count() {
-  return s_queue_count;
-}
-
-static bool offline_queue_push(const char* topic, const char* data) {
-  if (topic == nullptr || data == nullptr) return false;
-
-  if (s_queue_count >= OFFLINE_QUEUE_SIZE) {
-    // Buffer lleno: descartar el mas antiguo (FIFO) para dar paso al nuevo
-    s_queue_head = (s_queue_head + 1) % OFFLINE_QUEUE_SIZE;
-    s_queue_count--;
-    router_offline_dropped++;
-    Serial.printf("  -> [Queue] Buffer lleno (%d pkts), descartando paquete antiguo!\n", OFFLINE_QUEUE_SIZE);
-  }
-
-  strncpy(s_offline_queue[s_queue_tail].topic, topic, OFFLINE_TOPIC_MAX - 1);
-  s_offline_queue[s_queue_tail].topic[OFFLINE_TOPIC_MAX - 1] = '\0';
-  strncpy(s_offline_queue[s_queue_tail].data, data, OFFLINE_DATA_MAX - 1);
-  s_offline_queue[s_queue_tail].data[OFFLINE_DATA_MAX - 1] = '\0';
-
-  s_queue_tail = (s_queue_tail + 1) % OFFLINE_QUEUE_SIZE;
-  s_queue_count++;
-  router_offline_buffered++;
-  Serial.printf("  -> [Queue] Paquete guardado offline (%d/%d en buffer)\n", s_queue_count, OFFLINE_QUEUE_SIZE);
-  return true;
-}
-
-static void offline_queue_flush() {
-  if (s_queue_count == 0 || !mqtt_is_connected()) return;
-
-  // Enviar en rafagas pequenas (hasta 4 por iteracion) para no saturar loop
-  int batch = 0;
-  while (s_queue_count > 0 && mqtt_is_connected() && batch < 4) {
-    const OfflinePacket& pkt = s_offline_queue[s_queue_head];
-    if (mqtt_publish(pkt.topic, pkt.data)) {
-      s_queue_head = (s_queue_head + 1) % OFFLINE_QUEUE_SIZE;
-      s_queue_count--;
-      batch++;
-    } else {
-      break;
-    }
-  }
-
-  if (batch > 0) {
-    Serial.printf("  -> [Queue] Transmitidos %d paquetes offline a MQTT (pendientes: %d)\n", batch, s_queue_count);
-  }
-}
-
-static uint8_t crc8(const uint8_t* data, size_t len) {
-  uint8_t crc = 0x00;
-  for (size_t i = 0; i < len; i++) {
-    crc ^= data[i];
-    for (int j = 0; j < 8; j++) {
-      if (crc & 0x80) crc = (crc << 1) ^ 0x07;
-      else crc <<= 1;
-    }
-  }
-  return crc;
-}
-
-// Extracts CRC from payload end, validates, returns clean payload.
-// crc_present indica si el paquete traia campo CRC (los ACK no lo llevan).
-static String validate_crc(const String& raw, bool& crc_ok, bool& crc_present) {
-  crc_ok = false;
-  crc_present = false;
-  int last_comma = raw.lastIndexOf(',');
-  if (last_comma < 0) return raw;
-
-  String last_field = raw.substring(last_comma + 1);
-  if (!last_field.startsWith("CRC")) return raw;
-
-  crc_present = true;
-  uint8_t received_crc = (uint8_t)last_field.substring(3).toInt();
-  String clean = raw.substring(0, last_comma);
-  uint8_t calc_crc = crc8((const uint8_t*)clean.c_str(), clean.length());
-  crc_ok = (received_crc == calc_crc);
-  return clean;
-}
+unsigned long router_rejected_packets = 0;
+int router_get_offline_queue_count() { return mqtt_outbox_stats().pending; }
 
 static void parse_compact_for_display(const String& payload, TelemetryDisplay& td) {
   int start = 0;
@@ -137,11 +47,13 @@ static void parse_compact_for_display(const String& payload, TelemetryDisplay& t
 }
 
 void router_init() {
+  mqtt_outbox_init();
+  command_dispatcher_init(esp_random());
   Serial.println("Router iniciado");
 }
 
 void router_loop() {
-  offline_queue_flush();
+  mqtt_outbox_flush();
 
   if (!lora_available()) return;
 
@@ -169,41 +81,52 @@ void router_loop() {
 
     bool crc_ok = false;
     bool crc_present = false;
-    String clean_raw = validate_crc(raw, crc_ok, crc_present);
+    String clean_raw;
+    crc_present = raw.substring(raw.lastIndexOf(',') + 1).startsWith("CRC");
+    crc_ok = eco::validate_crc(raw, clean_raw);
+    if (!crc_ok) clean_raw = raw;
     String after_id = clean_raw.substring(first_comma + 1);
 
-    // ACK del nodo: no lleva CRC de telemetria, se procesa antes de validarlo.
+    if (!crc_present || !crc_ok) {
+      router_crc_errors++;
+      Serial.println("  -> CRC ausente o invalido");
+      // Los ACK nunca se ejecutan/publican con una integridad invalida.
+      if (!LORA_PUBLISH_CRC_ERRORS || after_id.startsWith("ACK")) return;
+    }
+
     if (after_id.startsWith("ACK")) {
       String ack_data = after_id.substring(3);
       int ack_comma = ack_data.indexOf(',');
       if (ack_comma > 0) ack_data = ack_data.substring(0, ack_comma);
-      if (ack_data.length() == 0) ack_data = "1";
-      String ack_json = "{\"ack\":" + ack_data + "}";
+      if (ack_data != "0" && ack_data != "1" && ack_data != "2" &&
+          ack_data != "3" && ack_data != "9") return;
+      uint32_t cid = 0, value = 0;
+      for (unsigned i = 1; ; ++i) {
+        const String field = eco::token(after_id, i);
+        if (!field.length()) break;
+        if (field.startsWith("CID")) {
+          if (!eco::parse_u32(field.substring(3), cid) || !cid) return;
+        } else if (!eco::parse_u32(field, value)) return;
+      }
+      const bool matched = allowed && command_dispatcher_ack(node_id, ack_data.toInt(), cid, value);
+      JsonDocument ack;
+      ack["ack"] = ack_data.toInt(); ack["cid"] = cid; ack["matched"] = matched;
+      if (ack_data == "1") ack["value"] = value;
+      String ack_json; serializeJson(ack, ack_json);
       if (allowed) router_handle_ack(node_id, ack_json);
-      node_store_touch(node_id.c_str());
+      node_store_touch(node_id.c_str(), lora_last_rssi, lora_last_snr);
       display_update_signal(node_id.c_str(), lora_last_rssi, lora_last_snr, router_packets, router_crc_errors);
       return;
     }
 
-    if (crc_present && !crc_ok) {
-      router_crc_errors++;
-      Serial.println("  -> CRC ERROR!");
-      if (!LORA_PUBLISH_CRC_ERRORS) {
-        Serial.println("  -> Telemetria descartada (CRC invalido)");
-        return;
-      }
+    String payload = after_id;
+    String json = parser_compact_to_json(payload);
+    if (json.length() <= 2) {
+      Serial.println("  -> Telemetria compacta invalida");
+      return;
     }
 
-    String payload = after_id;
-
-    TelemetryDisplay td = {};
-    strncpy(td.node_id, node_id.c_str(), sizeof(td.node_id) - 1);
-    parse_compact_for_display(payload, td);
-    display_update_telemetry(td);
-    display_update_signal(node_id.c_str(), lora_last_rssi, lora_last_snr, router_packets, router_crc_errors);
-
     time_t now_utc = time(nullptr);
-    String json = parser_compact_to_json(payload);
     json.remove(json.length() - 1);
     json += ",\"timestamp\":" + String(millis() / 1000);
     if (now_utc > 1700000000) {
@@ -218,14 +141,29 @@ void router_loop() {
     json += ",\"crc_err\":" + String(router_crc_errors);
     json += "}";
 
-    if (!crc_ok && crc_present) {
-      Serial.println("  -> CRC invalido publicado para diagnostico");
+    if (!crc_ok) {
+      // El diagnostico no modifica el registro ni confirma datos corruptos.
+      if (allowed) {
+        const String topic = parser_build_node_topic(node_id, "telemetry");
+        mqtt_outbox_publish(topic.c_str(), json.c_str());
+      }
+      return;
     }
-
+    const auto observation = node_store_update(node_id.c_str(), json, lora_last_rssi, lora_last_snr);
+    if (observation == gateway::Observation::Duplicate || observation == gateway::Observation::OutOfOrder) {
+      const String ack = node_id + "|ack|1";
+      if (allowed) lora_send(reinterpret_cast<const uint8_t*>(ack.c_str()), ack.length());
+      return;
+    }
+    if (observation != gateway::Observation::Accepted) { ++router_rejected_packets; return; }
+    TelemetryDisplay td = {};
+    strncpy(td.node_id, node_id.c_str(), sizeof(td.node_id) - 1);
+    parse_compact_for_display(payload, td);
+    display_update_telemetry(td);
+    display_update_signal(node_id.c_str(), lora_last_rssi, lora_last_snr, router_packets, router_crc_errors);
     if (allowed) {
       router_handle_telemetry(node_id, json);
     }
-    node_store_update(node_id.c_str(), json, lora_last_rssi, lora_last_snr);
     return;
   }
 
@@ -248,8 +186,8 @@ void router_loop() {
   if (payload.length() == 0) payload = raw;
 
   if (type == "telemetry") {
-    if (allowed) router_handle_telemetry(node_id, payload);
-    node_store_update(node_id.c_str(), payload, lora_last_rssi, lora_last_snr);
+    const auto observation = node_store_update(node_id.c_str(), payload, lora_last_rssi, lora_last_snr);
+    if (allowed && observation == gateway::Observation::Accepted) router_handle_telemetry(node_id, payload);
   } else if (type == "system") {
     if (allowed) router_handle_system(node_id, payload);
     node_store_touch(node_id.c_str());
@@ -260,97 +198,36 @@ void router_loop() {
     if (allowed) router_handle_ack(node_id, payload);
     node_store_touch(node_id.c_str());
   } else {
-    router_handle_telemetry(node_id, raw);
+    Serial.println("Router: tipo de paquete desconocido, ignorando");
   }
 }
 
-void router_handle_telemetry(const String& node_id, const String& payload) {
-  String topic = parser_build_node_topic(node_id, "telemetry");
-  String data = parser_is_json(payload.c_str()) ? payload : parser_build_json("value", payload.c_str());
-
-  if (mqtt_is_connected()) {
-    if (mqtt_publish(topic.c_str(), data.c_str())) {
-      Serial.print("  -> MQTT telemetry [");
-      Serial.print(topic);
-      Serial.print("]: ");
-      Serial.println(data);
-    }
-  } else {
-    Serial.print("  -> MQTT desconectado! Encolando telemetry en ring buffer offline [");
-    Serial.print(topic);
-    Serial.println("]");
-    offline_queue_push(topic.c_str(), data.c_str());
-  }
-
-  // ACK por LoRa para que el nodo sepa que el gateway recibio el paquete.
-  String ack_msg = node_id + "|ack|1";
-  if (ack_msg.length() <= LORA_MAX_PAYLOAD) {
-    lora_send((const uint8_t*)ack_msg.c_str(), ack_msg.length());
-  }
+static void publish_node_message(const String& id, const String& type, const String& payload) {
+  const String topic = parser_build_node_topic(id, type);
+  const String json = parser_is_json(payload.c_str()) ? payload : parser_build_json("value", payload.c_str());
+  mqtt_outbox_publish(topic.c_str(), json.c_str());
 }
-
-void router_handle_system(const String& node_id, const String& payload) {
-  String topic = parser_build_node_topic(node_id, "system");
-  String data = parser_is_json(payload.c_str()) ? payload : parser_build_json("info", payload.c_str());
-
-  if (mqtt_is_connected()) {
-    mqtt_publish(topic.c_str(), data.c_str());
-    Serial.print("  -> MQTT system [");
-    Serial.print(topic);
-    Serial.print("]: ");
-    Serial.println(data);
-  } else {
-    Serial.println("  -> MQTT desconectado! Encolando system offline del nodo " + node_id);
-    offline_queue_push(topic.c_str(), data.c_str());
-  }
+void router_handle_telemetry(const String& id, const String& payload) {
+  publish_node_message(id, "telemetry", payload);
+  const String ack = id + "|ack|1";
+  lora_send(reinterpret_cast<const uint8_t*>(ack.c_str()), ack.length());
 }
-
-void router_handle_event(const String& node_id, const String& payload) {
-  String topic = parser_build_node_topic(node_id, "events");
-  String data = parser_is_json(payload.c_str()) ? payload : parser_build_json("event", payload.c_str());
-
-  if (mqtt_is_connected()) {
-    mqtt_publish(topic.c_str(), data.c_str());
-    Serial.print("  -> MQTT events [");
-    Serial.print(topic);
-    Serial.print("]: ");
-    Serial.println(data);
-  } else {
-    Serial.println("  -> MQTT desconectado! Encolando event offline del nodo " + node_id);
-    offline_queue_push(topic.c_str(), data.c_str());
-  }
+void router_handle_system(const String& id, const String& payload) { publish_node_message(id, "system", payload); }
+void router_handle_event(const String& id, const String& payload) { publish_node_message(id, "events", payload); }
+void router_handle_ack(const String& id, const String& payload) {
+  const String topic = parser_build_node_topic(id, "ack");
+  const String json = parser_is_json(payload.c_str()) ? payload : parser_build_json("value", payload.c_str());
+  mqtt_outbox_publish(topic.c_str(), json.c_str(), true);
 }
-
-void router_handle_ack(const String& node_id, const String& payload) {
-  String topic = parser_build_node_topic(node_id, "ack");
-  String data = parser_is_json(payload.c_str()) ? payload : parser_build_json("ack", payload.c_str());
-
-  if (mqtt_is_connected()) {
-    mqtt_publish(topic.c_str(), data.c_str());
-    Serial.print("  -> MQTT ack [");
-    Serial.print(topic);
-    Serial.print("]: ");
-    Serial.println(data);
-  } else {
-    Serial.println("  -> MQTT desconectado! Encolando ack offline del nodo " + node_id);
-    offline_queue_push(topic.c_str(), data.c_str());
+void router_send_command_to_lora(const String& id, const String& command) {
+  uint32_t cid = 0;
+  const CommandSubmit result = command_dispatcher_submit(id, command, cid);
+  if (result != CommandSubmit::Queued) {
+    JsonDocument doc;
+    doc["command_status"] = "rejected";
+    doc["error"] = command_submit_name(result);
+    doc["reason"] = command_submit_reason(result);
+    String json; serializeJson(doc, json);
+    if (node_id_is_valid(id.c_str())) router_handle_ack(id, json);
   }
-}
-
-void router_send_command_to_lora(const String& node_id, const String& command) {
-  String msg = node_id + "|command|" + command;
-  if (msg.length() > LORA_MAX_PAYLOAD) {
-    Serial.print("LoRa TX command abortado: ");
-    Serial.print(msg.length());
-    Serial.print(" bytes > limite SX1278 (");
-    Serial.print(LORA_MAX_PAYLOAD);
-    Serial.println(")");
-    return;
-  }
-  led_lora_activity();
-  lora_send((const uint8_t*)msg.c_str(), msg.length());
-  Serial.print("LoRa TX command to ");
-  Serial.print(node_id);
-  Serial.print(": ");
-  Serial.println(command);
 }

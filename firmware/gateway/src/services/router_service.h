@@ -5,8 +5,7 @@
 
 extern unsigned long router_packets;
 extern unsigned long router_crc_errors;
-extern unsigned long router_offline_buffered;
-extern unsigned long router_offline_dropped;
+extern unsigned long router_rejected_packets;
 
 void router_init();
 void router_loop();

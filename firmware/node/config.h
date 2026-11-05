@@ -1,8 +1,8 @@
-#ifndef CONFIG_H
-#define CONFIG_H
+#ifndef ECO_NODE_CONFIG_H
+#define ECO_NODE_CONFIG_H
 
 // Identificacion del nodo
-#define NODE_ID         "N4"
+#define NODE_ID         "N3"
 #define NODE_NUM        1
 #define NODE_ID_MAX_LEN 15   // Debe coincidir con la validacion del gateway
 
@@ -15,6 +15,7 @@
 #define LORA_MOSI       23
 // El SX1278 tiene un FIFO de 256 bytes: la libreria LoRa permite 255 como maximo.
 #define LORA_MAX_PAYLOAD       255
+#define LORA_APP_MAX_PAYLOAD   220  // Limite QoS de aplicacion
 #define LORA_FREQ       433E6
 #define LORA_SPREADING_FACTOR  7
 #define LORA_BANDWIDTH_HZ      125000
@@ -62,11 +63,13 @@
 #define SEND_INTERVAL   30000
 #define MIN_SEND_INTERVAL 5000
 #define MAX_SEND_INTERVAL 3600000   // 1 hora
+#define NODE_ALLOW_LEGACY_COMMANDS 1  // Desactivar tras actualizar todos los gateways
+#define NODE_COMMAND_LISTEN_MS 8000UL
 
 // Deep sleep
 #define DEEP_SLEEP_ENABLE   0
 #define SLEEP_AFTER_SEND    0
-#define WAKEUP_GPIO         33
+#define WAKEUP_GPIO         NODE_BUTTON_PIN
 #define DEBOUNCE_MS         100
 
 // Sensores - mascara de habilitacion por defecto (todos activos = 0x3F = 63)

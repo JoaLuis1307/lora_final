@@ -3,129 +3,81 @@
 #include "../drivers/lora_driver.h"
 #include "report_service.h"
 #include "node_config_service.h"
+#include <ArduinoJson.h>
+#include <EcoLoRaProtocol.h>
 
-static unsigned long send_interval = SEND_INTERVAL;
-
-static uint8_t crc8(const uint8_t* data, size_t len) {
-  uint8_t crc = 0x00;
-  for (size_t i = 0; i < len; i++) {
-    crc ^= data[i];
-    for (int j = 0; j < 8; j++) {
-      if (crc & 0x80) crc = (crc << 1) ^ 0x07;
-      else crc <<= 1;
+namespace {
+struct CommandResult { uint32_t cid, value; uint8_t code; char cmd[12]; };
+RTC_DATA_ATTR CommandResult recent[8] = {};
+RTC_DATA_ATTR uint8_t recent_index = 0;
+bool reboot_pending = false;
+uint32_t reboot_since = 0;
+void send_ack(uint8_t code, uint32_t cid, uint32_t value = 0) {
+  String frame = String(node_config_get_id()) + ",ACK" + String(code);
+  if (code == 1) frame += "," + String(value);
+  if (cid) frame += ",CID" + String(cid);
+  if (eco::append_crc(frame, LORA_MAX_PAYLOAD)) lora_send(frame);
+}
+void remember(const String& cmd, uint32_t cid, uint8_t code, uint32_t value) {
+  if (!cid) return;
+  auto& result = recent[recent_index++ % 8];
+  result = CommandResult{}; result.cid = cid; result.code = code; result.value = value;
+  memcpy(result.cmd, cmd.c_str(), cmd.length() + 1);
+}
+void handle_command(const String& payload) {
+  JsonDocument doc;
+  if (deserializeJson(doc, payload) || !doc.is<JsonObject>() || !doc["cmd"].is<const char*>()) {
+    send_ack(9, 0); return;
+  }
+  uint32_t cid = 0;
+  if (!doc["cid"].isNull()) {
+    if (!doc["cid"].is<uint32_t>() || !(cid = doc["cid"].as<uint32_t>())) { send_ack(9, 0); return; }
+  }
+  const String cmd = doc["cmd"].as<const char*>();
+  if (cmd != "ping" && cmd != "request" && cmd != "reboot" && cmd != "interval") { send_ack(9, cid); return; }
+  uint32_t value = 0;
+  if (cmd == "interval") {
+    if (!doc["value"].is<uint32_t>()) { send_ack(9, cid); return; }
+    value = constrain(doc["value"].as<uint32_t>(), eco::kMinIntervalMs, eco::kMaxIntervalMs);
+  }
+  if (cid) {
+    for (const auto& result : recent) {
+      if (result.cid != cid) continue;
+      if (cmd != result.cmd || (cmd == "interval" && value != result.value)) send_ack(9, cid);
+      else send_ack(result.code, cid, result.value);
+      return; // Reenvio: repetir el ACK, nunca el efecto.
     }
   }
-  return crc;
+  const uint8_t code = cmd == "ping" ? 0 : cmd == "interval" ? 1 : cmd == "reboot" ? 2 : 3;
+  if (code == 1) node_config_set_interval(value);
+  remember(cmd, cid, code, value);
+  send_ack(code, cid, value);
+  if (code == 2) { reboot_pending = true; reboot_since = millis(); }
+  if (code == 3) report_send();
 }
-
-static void send_ack(const String& ack_type, const String& data) {
-  String node_id = String(node_config_get_id());
-  String msg = node_id + ",ACK" + ack_type;
-  if (data.length() > 0) msg += "," + data;
-  uint8_t crc_val = crc8((const uint8_t*)msg.c_str(), msg.length());
-  msg += ",CRC" + String(crc_val);
-  if (msg.length() > LORA_MAX_PAYLOAD) {
-    Serial.println("ACK no enviado: supera el limite del SX1278");
-    return;
-  }
-  lora_send(msg);
-  Serial.print("ACK enviado: ");
-  Serial.println(msg);
 }
-
-static void handle_command(const String& cmd_json) {
-  Serial.print("Comando recibido: ");
-  Serial.println(cmd_json);
-
-  if (cmd_json.indexOf("\"ping\"") >= 0) {
-    send_ack("0", "");
-    Serial.println("  -> ping responded");
-    return;
-  }
-
-  if (cmd_json.indexOf("\"reboot\"") >= 0) {
-    send_ack("2", "");
-    Serial.println("  -> reboot en 1s");
-    delay(1000);
-    ESP.restart();
-    return;
-  }
-
-  if (cmd_json.indexOf("\"request\"") >= 0) {
-    send_ack("3", "");
-    Serial.println("  -> request received, enviando datos...");
-    report_send();
-    return;
-  }
-
-  if (cmd_json.indexOf("\"interval\"") >= 0) {
-    int val_pos = cmd_json.indexOf("\"value\":");
-    if (val_pos >= 0) {
-      int start = cmd_json.indexOf(':', val_pos) + 1;
-      while (start < (int)cmd_json.length() && cmd_json[start] == ' ') start++;
-      int end = start;
-      while (end < (int)cmd_json.length() && isDigit(cmd_json[end])) end++;
-      if (end > start) {
-        send_interval = cmd_json.substring(start, end).toInt();
-        if (send_interval < MIN_SEND_INTERVAL) send_interval = MIN_SEND_INTERVAL;
-        if (send_interval > MAX_SEND_INTERVAL) send_interval = MAX_SEND_INTERVAL;
-        send_ack("1", String(send_interval));
-        Serial.print("  -> interval changed to ");
-        Serial.print(send_interval);
-        Serial.println("ms");
-      }
-    }
-    return;
-  }
-
-  Serial.println("  -> comando desconocido");
-  send_ack("9", "");
-}
-
-void command_init() {
-  send_interval = node_config_get_interval();
-  Serial.print("Intervalo de envio: ");
-  Serial.print(send_interval);
-  Serial.println("ms");
-}
-
+void command_init() { reboot_pending = false; }
+bool command_reboot_pending() { return reboot_pending; }
 void command_check() {
+  if (reboot_pending && eco::elapsed(millis(), reboot_since) >= 1000) {
+    reboot_pending = false; ESP.restart(); return;
+  }
   if (!lora_available()) return;
-
   String raw = lora_read_string();
-  Serial.print("LoRa RX: ");
-  Serial.println(raw);
-
-  int first_pipe = raw.indexOf('|');
-  if (first_pipe < 0) return;
-
-  String target = raw.substring(0, first_pipe);
-  String expected = String(node_config_get_id());
-  if (target != expected) {
-    Serial.print("  -> no es para mi (");
-    Serial.print(target);
-    Serial.println(")");
-    return;
-  }
-
-  String type = raw.substring(first_pipe + 1, raw.indexOf('|', first_pipe + 1));
-  if (type == "ack") {
-    Serial.print("  -> ACK recibido del gateway (RSSI:");
-    Serial.print(lora_last_rssi);
-    Serial.print(" SNR:");
-    Serial.print(lora_last_snr);
-    Serial.println(")");
-    return;
-  }
-  if (type != "command") {
-    Serial.println("  -> no es comando");
-    return;
-  }
-
-  String cmd_payload = raw.substring(raw.indexOf('|', first_pipe + 1) + 1);
-  handle_command(cmd_payload);
+  if (raw.length() > LORA_MAX_PAYLOAD) return;
+  const int first = raw.indexOf('|');
+  const int second = raw.indexOf('|', first + 1);
+  if (first <= 0 || second < 0 || raw.substring(0, first) != node_config_get_id()) return;
+  const String type = raw.substring(first + 1, second);
+  if (type != "command") return;
+  // V2 protege tambien el comando completo. La compatibilidad antigua se
+  // limita explicitamente en config.h para permitir actualizacion gradual.
+  const String tail = raw.substring(raw.lastIndexOf(',') + 1);
+  if (tail.startsWith("CRC")) {
+    String clean;
+    if (!eco::validate_crc(raw, clean)) return;
+    raw = clean;
+  } else if (!NODE_ALLOW_LEGACY_COMMANDS) return;
+  handle_command(raw.substring(second + 1));
 }
-
-unsigned long command_get_interval() {
-  return send_interval;
-}
+unsigned long command_get_interval() { return node_config_get_interval(); }
