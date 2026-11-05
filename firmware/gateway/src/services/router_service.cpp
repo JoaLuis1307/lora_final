@@ -6,9 +6,75 @@
 #include "../drivers/led_driver.h"
 #include "display_service.h"
 #include "../../config.h"
+#include <time.h>
 
 unsigned long router_packets = 0;
 unsigned long router_crc_errors = 0;
+unsigned long router_offline_buffered = 0;
+unsigned long router_offline_dropped = 0;
+
+// === RING BUFFER OFFLINE PARA MQTT ===
+#define OFFLINE_QUEUE_SIZE 64
+#define OFFLINE_TOPIC_MAX  96
+#define OFFLINE_DATA_MAX   384
+
+struct OfflinePacket {
+  char topic[OFFLINE_TOPIC_MAX];
+  char data[OFFLINE_DATA_MAX];
+};
+
+static OfflinePacket s_offline_queue[OFFLINE_QUEUE_SIZE];
+static int s_queue_head = 0;
+static int s_queue_tail = 0;
+static int s_queue_count = 0;
+
+int router_get_offline_queue_count() {
+  return s_queue_count;
+}
+
+static bool offline_queue_push(const char* topic, const char* data) {
+  if (topic == nullptr || data == nullptr) return false;
+
+  if (s_queue_count >= OFFLINE_QUEUE_SIZE) {
+    // Buffer lleno: descartar el mas antiguo (FIFO) para dar paso al nuevo
+    s_queue_head = (s_queue_head + 1) % OFFLINE_QUEUE_SIZE;
+    s_queue_count--;
+    router_offline_dropped++;
+    Serial.printf("  -> [Queue] Buffer lleno (%d pkts), descartando paquete antiguo!\n", OFFLINE_QUEUE_SIZE);
+  }
+
+  strncpy(s_offline_queue[s_queue_tail].topic, topic, OFFLINE_TOPIC_MAX - 1);
+  s_offline_queue[s_queue_tail].topic[OFFLINE_TOPIC_MAX - 1] = '\0';
+  strncpy(s_offline_queue[s_queue_tail].data, data, OFFLINE_DATA_MAX - 1);
+  s_offline_queue[s_queue_tail].data[OFFLINE_DATA_MAX - 1] = '\0';
+
+  s_queue_tail = (s_queue_tail + 1) % OFFLINE_QUEUE_SIZE;
+  s_queue_count++;
+  router_offline_buffered++;
+  Serial.printf("  -> [Queue] Paquete guardado offline (%d/%d en buffer)\n", s_queue_count, OFFLINE_QUEUE_SIZE);
+  return true;
+}
+
+static void offline_queue_flush() {
+  if (s_queue_count == 0 || !mqtt_is_connected()) return;
+
+  // Enviar en rafagas pequenas (hasta 4 por iteracion) para no saturar loop
+  int batch = 0;
+  while (s_queue_count > 0 && mqtt_is_connected() && batch < 4) {
+    const OfflinePacket& pkt = s_offline_queue[s_queue_head];
+    if (mqtt_publish(pkt.topic, pkt.data)) {
+      s_queue_head = (s_queue_head + 1) % OFFLINE_QUEUE_SIZE;
+      s_queue_count--;
+      batch++;
+    } else {
+      break;
+    }
+  }
+
+  if (batch > 0) {
+    Serial.printf("  -> [Queue] Transmitidos %d paquetes offline a MQTT (pendientes: %d)\n", batch, s_queue_count);
+  }
+}
 
 static uint8_t crc8(const uint8_t* data, size_t len) {
   uint8_t crc = 0x00;
@@ -75,6 +141,8 @@ void router_init() {
 }
 
 void router_loop() {
+  offline_queue_flush();
+
   if (!lora_available()) return;
 
   led_lora_activity();
@@ -134,9 +202,15 @@ void router_loop() {
     display_update_telemetry(td);
     display_update_signal(node_id.c_str(), lora_last_rssi, lora_last_snr, router_packets, router_crc_errors);
 
+    time_t now_utc = time(nullptr);
     String json = parser_compact_to_json(payload);
     json.remove(json.length() - 1);
     json += ",\"timestamp\":" + String(millis() / 1000);
+    if (now_utc > 1700000000) {
+      json += ",\"timestamp_utc\":" + String((unsigned long)now_utc);
+    } else {
+      json += ",\"timestamp_utc\":null";
+    }
     json += ",\"rssi\":" + String(lora_last_rssi);
     json += ",\"snr\":" + String(lora_last_snr);
     json += ",\"pkts\":" + String(router_packets);
@@ -202,11 +276,10 @@ void router_handle_telemetry(const String& node_id, const String& payload) {
       Serial.println(data);
     }
   } else {
-    Serial.print("  -> MQTT DESCONECTADO! No se publica telemetry del nodo ");
-    Serial.print(node_id);
-    Serial.print(" (topic: ");
+    Serial.print("  -> MQTT desconectado! Encolando telemetry en ring buffer offline [");
     Serial.print(topic);
-    Serial.println(")");
+    Serial.println("]");
+    offline_queue_push(topic.c_str(), data.c_str());
   }
 
   // ACK por LoRa para que el nodo sepa que el gateway recibio el paquete.
@@ -227,7 +300,8 @@ void router_handle_system(const String& node_id, const String& payload) {
     Serial.print("]: ");
     Serial.println(data);
   } else {
-    Serial.println("  -> MQTT DESCONECTADO! system del nodo " + node_id);
+    Serial.println("  -> MQTT desconectado! Encolando system offline del nodo " + node_id);
+    offline_queue_push(topic.c_str(), data.c_str());
   }
 }
 
@@ -242,7 +316,8 @@ void router_handle_event(const String& node_id, const String& payload) {
     Serial.print("]: ");
     Serial.println(data);
   } else {
-    Serial.println("  -> MQTT DESCONECTADO! events del nodo " + node_id);
+    Serial.println("  -> MQTT desconectado! Encolando event offline del nodo " + node_id);
+    offline_queue_push(topic.c_str(), data.c_str());
   }
 }
 
@@ -257,7 +332,8 @@ void router_handle_ack(const String& node_id, const String& payload) {
     Serial.print("]: ");
     Serial.println(data);
   } else {
-    Serial.println("  -> MQTT DESCONECTADO! ack del nodo " + node_id);
+    Serial.println("  -> MQTT desconectado! Encolando ack offline del nodo " + node_id);
+    offline_queue_push(topic.c_str(), data.c_str());
   }
 }
 

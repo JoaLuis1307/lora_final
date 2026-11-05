@@ -1757,6 +1757,8 @@ static void handle_status() {
   json += ",\"wl_count\":" + String(node_whitelist_count());
   json += ",\"packets\":" + String(router_packets);
   json += ",\"crc_errors\":" + String(router_crc_errors);
+  json += ",\"offline_queued\":" + String(router_get_offline_queue_count());
+  json += ",\"offline_dropped\":" + String(router_offline_dropped);
   json += ",\"oled_mode\":" + String((int)display_mode);
   json += ",\"ip\":\"" + wifi_get_ip() + "\"";
   json += "}";
@@ -1966,6 +1968,8 @@ static void handle_fix() {
   } else if (act == "clear_stats") {
     router_packets = 0;
     router_crc_errors = 0;
+    router_offline_buffered = 0;
+    router_offline_dropped = 0;
     lora_tx_count = 0;
     server.send(200, "application/json", "{\"ok\":true,\"msg\":\"Contadores RX, TX y CRC-8 restablecidos a cero.\"}");
   } else if (act == "wifi_reconnect") {

@@ -2,6 +2,7 @@
 #include "../../config.h"
 #include <Preferences.h>
 #include <DNSServer.h>
+#include <time.h>
 
 static bool ap_active = false;
 static bool sta_connected = false;
@@ -107,6 +108,8 @@ void wifi_init() {
     Serial.print("WiFi DNS: ");
     Serial.println(WiFi.dnsIP());
     ip_addr = WiFi.localIP().toString();
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov", "time.google.com");
+    Serial.println("NTP sincronizacion UTC iniciada");
   } else {
     Serial.print("\nFallo WiFi. Estado=");
     Serial.println((int)WiFi.status());

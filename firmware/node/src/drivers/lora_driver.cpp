@@ -67,27 +67,93 @@ void lora_init(float freq_hz) {
   }
 }
 
+static uint8_t lora_read_reg(uint8_t addr) {
+  SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(LORA_CS, LOW);
+  SPI.transfer(addr & 0x7F);
+  uint8_t val = SPI.transfer(0x00);
+  digitalWrite(LORA_CS, HIGH);
+  SPI.endTransaction();
+  return val;
+}
+
+static void lora_write_reg(uint8_t addr, uint8_t val) {
+  SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(LORA_CS, LOW);
+  SPI.transfer(addr | 0x80);
+  SPI.transfer(val);
+  digitalWrite(LORA_CS, HIGH);
+  SPI.endTransaction();
+}
+
+bool lora_check_health() {
+  uint8_t ver = lora_read_reg(0x42);
+  if (ver != 0x12) {
+    Serial.printf("LoRa nodo SPI error (RegVersion 0x%02X != 0x12), re-iniciando...\n", ver);
+    LoRa.end();
+    SPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_CS);
+    LoRa.setPins(LORA_CS, LORA_RST, LORA_IRQ);
+    lora_ready = LoRa.begin(LORA_FREQ);
+    if (lora_ready) {
+      lora_apply_config();
+      LoRa.receive();
+      Serial.println("LoRa nodo auto-recuperado con exito");
+    } else {
+      Serial.println("LoRa nodo fallo al auto-recuperar");
+    }
+    return lora_ready;
+  }
+  return true;
+}
+
+bool lora_is_channel_busy() {
+  if (!lora_ready) return false;
+  lora_write_reg(0x12, 0xFF); // limpiar interrupciones previas
+  uint8_t opMode = lora_read_reg(0x01);
+  lora_write_reg(0x01, (opMode & 0xF8) | 0x01); // Standby
+  delayMicroseconds(150);
+  lora_write_reg(0x01, (opMode & 0xF8) | 0x07); // CAD mode
+
+  unsigned long start = millis();
+  while ((lora_read_reg(0x12) & 0x04) == 0) { // CadDone
+    if (millis() - start > 100) break;
+    delayMicroseconds(200);
+  }
+  uint8_t irq = lora_read_reg(0x12);
+  lora_write_reg(0x12, 0xFF); // limpiar banderas
+
+  return (irq & 0x01) != 0; // CadDetected (bit 0)
+}
+
+bool lora_cad_wait_channel_free(uint32_t timeout_ms) {
+  if (!lora_ready) return true;
+  unsigned long start = millis();
+  while (lora_is_channel_busy()) {
+    if (millis() - start >= timeout_ms) {
+      Serial.println("  -> LoRa CAD: Canal ocupado prolongadamente (timeout)");
+      return false;
+    }
+    int backoff = random(60, 200);
+    delay(backoff);
+  }
+  return true;
+}
+
 float lora_read_noise() {
   if (!lora_ready) return -120.0f;
   // RegRssiValue (0x1B en modo LoRa): RSSI instantaneo de canal LF (433 MHz)
-  SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
-  digitalWrite(LORA_CS, LOW);
-  SPI.transfer(0x1B & 0x7F);
-  uint8_t raw = SPI.transfer(0x00);
-  digitalWrite(LORA_CS, HIGH);
-  SPI.endTransaction();
+  uint8_t raw = lora_read_reg(0x1B);
   if (raw == 0) return -118.0f;
   float dbm = -164.0f + (float)raw;
   if (dbm < -140.0f || dbm > -30.0f) return -115.0f;
   return dbm;
 }
 
-bool lora_send(const String& data) {
-  if (!lora_ready) return false;
-  if (data.length() == 0) return false;
-  if (data.length() > LORA_MAX_PAYLOAD) {
+bool lora_send(const uint8_t* data, size_t len) {
+  if (!lora_ready || data == nullptr || len == 0) return false;
+  if (len > LORA_MAX_PAYLOAD) {
     Serial.print("LoRa TX abortado: payload ");
-    Serial.print(data.length());
+    Serial.print(len);
     Serial.print(" bytes > limite SX1278 (");
     Serial.print(LORA_MAX_PAYLOAD);
     Serial.println(")");
@@ -95,9 +161,9 @@ bool lora_send(const String& data) {
   }
 
   LoRa.beginPacket();
-  size_t written = LoRa.write((const uint8_t*)data.c_str(), data.length());
+  size_t written = LoRa.write(data, len);
   bool ok = false;
-  if (written == data.length()) {
+  if (written == len) {
     ok = LoRa.endPacket();
   } else {
     LoRa.idle();
@@ -108,14 +174,19 @@ bool lora_send(const String& data) {
   return ok;
 }
 
-bool lora_send_with_retries(const String& data, int max_retries) {
-  // No se sondea el canal con parsePacket(): eso podria consumir un comando
-  // pendiente del gateway. Solo se reintenta con espera aleatoria.
+bool lora_send(const String& data) {
+  return lora_send((const uint8_t*)data.c_str(), data.length());
+}
+
+bool lora_send_with_retries(const uint8_t* data, size_t len, int max_retries) {
   for (int attempt = 0; attempt <= max_retries; attempt++) {
-    if (lora_send(data)) return true;
+    if (attempt > 0) {
+      lora_cad_wait_channel_free(250);
+    }
+    if (lora_send(data, len)) return true;
 
     if (attempt < max_retries) {
-      int backoff = random(100, 500) * (attempt + 1);
+      int backoff = random(100, 400) * (attempt + 1);
       Serial.print("  -> LoRa reenvio #");
       Serial.print(attempt + 1);
       Serial.print(" en ");
@@ -125,6 +196,10 @@ bool lora_send_with_retries(const String& data, int max_retries) {
     }
   }
   return false;
+}
+
+bool lora_send_with_retries(const String& data, int max_retries) {
+  return lora_send_with_retries((const uint8_t*)data.c_str(), data.length(), max_retries);
 }
 
 int lora_available() {

@@ -17,10 +17,15 @@ extern uint8_t lora_curr_sync;
 
 void lora_init(float freq_hz);
 void lora_reconfigure(float freq_hz, int sf, long bw_hz, int cr, int txp, uint8_t sync);
+bool lora_send(const uint8_t* data, size_t len);
 bool lora_send(const String& data);
+bool lora_send_with_retries(const uint8_t* data, size_t len, int max_retries = 3);
 bool lora_send_with_retries(const String& data, int max_retries = 3);
 int lora_available();
 String lora_read_string();
 float lora_read_noise();
+bool lora_is_channel_busy();
+bool lora_cad_wait_channel_free(uint32_t timeout_ms = 350);
+bool lora_check_health();
 
 #endif
