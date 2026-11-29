@@ -193,7 +193,7 @@ El gateway parsea `TOF → tof_cm` y `FL → fill_pct` (`firmware/gateway/src/se
 | Backend | `backend/src/config/thresholds.ts` (misma fórmula, usada como fallback) |
 | Dashboard | `web_app/src/config/container.ts` + `getFillPercentage()` (sin `localStorage`) |
 
-> En el VPS, tras el despliegue, N3 debe estar en la **whitelist del portal del gateway**; si no, el gateway almacena el paquete pero no publica MQTT y el watchdog lo ve Offline en ~70–75 s.
+> En el VPS, tras el despliegue, **N4** debe estar en la **whitelist del portal del gateway**; si no, el gateway almacena el paquete pero no publica MQTT y el watchdog lo ve Offline en ~70–75 s.
 
 ---
 
@@ -255,6 +255,8 @@ Binario a grabar: `firmware/build/node/node.ino.bin`.
 
 > Los binarios en `firmware/node/build/` y `firmware/gateway/build/` son viejos; usar el de `firmware/build/node/`.
 
+> Si el hardware ya tenía guardado `N3` en NVS, regrabar con `NODE_ID "N4"` **no basta**: el portal carga `n_id` de NVS antes que el valor de `config.h`. Después de grabar, entra al portal del nodo y confirma **Identificador del Nodo = N4** (o usa *Restablecer* y vuelve a configurar WiFi/LoRa). Si no, seguirá reportando como `N3`.
+
 ---
 
 ## 11. Resolución de problemas rápida
@@ -268,5 +270,5 @@ Binario a grabar: `firmware/build/node/node.ino.bin`.
 | Portal no muestra `LLENO` | Revisar `/api/sensors` → `fill_pct`, `tof_cm` y `tof_enabled` |
 | Dashboard dice 100% pero LED verde | Falta firmware nuevo con `FL`, o se usa caché/frontend viejo: limpiar caché y regrabar nodo+gateway |
 | Dashboard dice “Sin lectura” con LED rojo fijo | Revisar que `FL` no sea `-1` en MQTT; regrabar nodo |
-| N3 se conecta/desconecta | Whitelist de N3 en el portal del gateway y telemetría cada ~30 s; revisar `lora/gateway_01/N3/telemetry` |
+| N4 se conecta/desconecta | Whitelist de N4 en el portal del gateway y telemetría cada ~30 s; revisar `lora/gateway_01/N4/telemetry` |
 | Sensor no detectado | Serial debe mostrar `VL53L0X OK`; si dice “ID incorrecto”, el módulo no es L0X |

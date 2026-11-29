@@ -15,8 +15,8 @@
 #endif
 
 // Identificacion del nodo
-#define NODE_ID         "N3"
-#define NODE_NUM        1
+#define NODE_ID         "N4"
+#define NODE_NUM        4
 #define NODE_ID_MAX_LEN 15   // Debe coincidir con la validacion del gateway
 
 // LoRa (SPI - VSPI)
