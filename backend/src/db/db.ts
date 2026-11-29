@@ -30,6 +30,7 @@ export interface Telemetry {
   air_quality: number;
   ultrasonic_cm: number;
   tof_cm: number;
+  fill_pct: number; // -1 = sin lectura; 0..100 = mismo cálculo que el firmware
   obstacle: number;
   altitude: number;
   satellites: number;
@@ -114,6 +115,7 @@ for (let i = 24; i >= 0; i--) {
     air_quality: 110 + Math.floor(Math.random() * 20),
     ultrasonic_cm: Math.max(10, 80 - (24 - i) * 2), // getting more full over time
     tof_cm: Math.max(10, 80 - (24 - i) * 2),
+    fill_pct: -1,
     obstacle: 0,
     altitude: 2335,
     satellites: 12,

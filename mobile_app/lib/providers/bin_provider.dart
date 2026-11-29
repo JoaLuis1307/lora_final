@@ -39,7 +39,7 @@ class BinProvider with ChangeNotifier {
   void _updateFilteredCaches() {
     _cachedCritical = _bins.where((b) => b.fillLevel >= 80.0).toList();
     _cachedWarning = _bins.where((b) => b.fillLevel >= 50.0 && b.fillLevel < 80.0).toList();
-    _cachedNormal = _bins.where((b) => b.fillLevel < 50.0).toList();
+    _cachedNormal = _bins.where((b) => b.fillLevel >= 0 && b.fillLevel < 50.0).toList();
   }
 
   bool _shouldSkipFetch() {
@@ -101,7 +101,9 @@ class BinProvider with ChangeNotifier {
     }
   }
 
-  static const double _maxValidDistance = 130.0;
+  static const double _containerHeightCm = 100.0;
+  static const double _containerFullCm = 10.0;
+  static const double _maxValidDistance = 200.0;
 
   static bool _isPlausible(double? distance) =>
       distance != null && distance > 0 && distance <= _maxValidDistance;
@@ -116,10 +118,28 @@ class BinProvider with ChangeNotifier {
     return null;
   }
 
-  static double _fillFromDistance(double? distance) {
-    if (distance == null) return 0.0;
-    final pct = ((120.0 - distance) / 110.0) * 100.0;
+  static double? _reportedFill(dynamic tel) {
+    final pct = (tel['fill_pct'] as num?)?.toDouble();
+    if (pct == null) return null;
+    if (pct < 0) return -1.0;
     return pct.clamp(0.0, 100.0);
+  }
+
+  // Misma fórmula del firmware: 100 cm vacío, 10 cm lleno, truncamiento para
+  // que 10.1 cm sea 99% y no contradiga el LED verde.
+  static double _fillFromDistance(double? distance) {
+    if (distance == null || distance <= 0) return -1.0;
+    if (distance <= _containerFullCm) return 100.0;
+    if (distance >= _containerHeightCm) return 0.0;
+    final pct = ((_containerHeightCm - distance) /
+        (_containerHeightCm - _containerFullCm)) * 100.0;
+    return pct.floor().clamp(0, 99).toDouble();
+  }
+
+  static double _fillValue(dynamic tel) {
+    final reported = _reportedFill(tel);
+    if (reported != null && reported >= 0) return reported;
+    return _fillFromDistance(_validDistance(tel));
   }
 
   /// Accepts `battery_pct`/`BATP` (percentage), `battery_level` (percentage)
@@ -152,10 +172,7 @@ class BinProvider with ChangeNotifier {
     for (var bin in _bins) {
       final bound = _devices.where((d) => d.mapPointId == bin.id).firstOrNull;
       if (bound != null && bound.deviceId == deviceId) {
-        final distance = _validDistance(data);
-        if (distance != null) {
-          bin.fillLevel = _fillFromDistance(distance);
-        }
+        bin.fillLevel = _fillValue(data);
         if (data['air_quality'] != null) {
           bin.airQuality = (data['air_quality'] as num).toDouble();
         }
@@ -270,7 +287,7 @@ class BinProvider with ChangeNotifier {
 
         if (boundDevice.id != -1 && latestTelemetry.containsKey(boundDevice.deviceId)) {
           final tel = latestTelemetry[boundDevice.deviceId];
-          final fillPct = _fillFromDistance(_validDistance(tel));
+          final fillPct = _fillValue(tel);
 
           bin.fillLevel = fillPct;
           bin.airQuality = (tel['air_quality'] as num?)?.toDouble();

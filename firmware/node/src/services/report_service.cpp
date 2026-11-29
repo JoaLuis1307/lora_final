@@ -39,15 +39,21 @@ bool report_send() {
   SensorData d = sensor_read_all();
   seq++;
 
+  // El payload viaja en cm enteros. Redondear evita que 9 mm se convierta en
+  // TOF0 mientras el LED está en rojo; el campo FL manda el % exacto calculado
+  // con la misma señal filtrada.
+  const int tof_cm = d.tof_mm > 0 ? (int)((d.tof_mm + 5U) / 10U) : -1;
+
   // Stack buffer estatico/local para evitar fragmentacion de heap
   char msg[LORA_APP_MAX_PAYLOAD + 1];
   size_t msg_len = 0;
   const char* node_id = node_config_get_id();
   bool fits = append_message(msg, sizeof(msg), msg_len,
-    "%s,P%lu,TS%lu,SF%d,BD%ld,CR%d,TXP%d,AQ%d,U%d,TOF%d,IR%d",
+    "%s,P%lu,TS%lu,SF%d,BD%ld,CR%d,TXP%d,AQ%d,U%d,TOF%d,IR%d,FL%d",
     node_id, seq, millis(),
     lora_curr_sf, lora_curr_bw, lora_curr_cr, lora_curr_txp,
-    d.air_quality_raw, (int)d.distance_cm, (d.tof_mm > 0 ? d.tof_mm / 10 : -1), (d.obstacle ? 1 : 0)
+    d.air_quality_raw, (int)d.distance_cm, tof_cm, (d.obstacle ? 1 : 0),
+    (int)sensor_fill_percent(d.tof_mm)
   );
 
   if (fits && d.gps_valid) {

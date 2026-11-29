@@ -6,7 +6,7 @@ import {
 import {
   Battery, RefreshCcw, ArrowLeft, Signal, Info, Cpu
 } from 'lucide-react';
-import { deviceService, Device } from '../services/deviceService';
+import { deviceService, Device, isDeviceConnected } from '../services/deviceService';
 import { resolveBatteryPercent } from '../utils/battery';
 import {
   Box, Paper, Typography, IconButton, ToggleButton, ToggleButtonGroup, Chip, Button, CircularProgress,
@@ -266,10 +266,10 @@ const Analysis: React.FC = () => {
                           width: 8, 
                           height: 8, 
                           borderRadius: '50%', 
-                          bgcolor: dev.status?.toLowerCase() === 'online' ? 'success.main' : 'text.secondary' 
+                          bgcolor: isDeviceConnected(dev.status) ? 'success.main' : 'text.secondary' 
                         }} />
                         <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary' }}>
-                          {dev.status?.toLowerCase() === 'online' ? 'En línea' : 'Desconectado'}
+                          {isDeviceConnected(dev.status) ? 'En línea' : 'Desconectado'}
                         </Typography>
                       </Box>
                     </TableCell>

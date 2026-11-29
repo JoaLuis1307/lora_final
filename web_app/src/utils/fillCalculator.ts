@@ -1,62 +1,68 @@
-/**
- * Utility helper to calculate the fill percentage of a container
- * based on the user-configured container height and full-distance threshold.
- */
-export const MAX_VALID_DISTANCE_CM = 130;
+import {
+  CONTAINER_FULL_CM,
+  CONTAINER_HEIGHT_CM,
+  FULL_FILL_PCT,
+  MAX_VALID_DISTANCE_CM,
+  NO_FILL_PCT,
+} from '../config/container';
 
-const isPlausibleDistance = (value: number): boolean =>
-  Number.isFinite(value) && value > 0 && value <= MAX_VALID_DISTANCE_CM;
+export { CONTAINER_FULL_CM, CONTAINER_HEIGHT_CM, FULL_FILL_PCT, MAX_VALID_DISTANCE_CM, NO_FILL_PCT };
 
-export const calculateFillPercentage = (distance: number | undefined): number => {
-  if (distance === undefined || distance === null || !Number.isFinite(distance)) return 0;
-
-  // Si la distancia medida sale de rango (<= 0 o > 130 cm), retornamos -1 (fuera de rango)
-  if (distance <= 0 || distance > MAX_VALID_DISTANCE_CM) {
-    return -1;
-  }
-
-  // Retrieve user settings from localStorage (defaults: height = 100cm, fullDist = 10cm)
-  const heightSetting = typeof localStorage !== 'undefined' ? localStorage.getItem('container_height') : null;
-  const fullSetting = typeof localStorage !== 'undefined' ? localStorage.getItem('container_full_distance') : null;
-
-  const parsedHeight = heightSetting ? parseFloat(heightSetting) : NaN;
-  const parsedFull = fullSetting ? parseFloat(fullSetting) : NaN;
-
-  // Guard against missing, NaN, zero or negative calibration values.
-  const height = Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : 100;
-  let fullDist = Number.isFinite(parsedFull) && parsedFull >= 0 ? parsedFull : 10;
-  if (fullDist >= height) fullDist = Math.max(0, height * 0.1);
-
-  // If the measured distance is larger than the container height,
-  // it is out of range/empty. We set it to 5% (less than 10% as requested).
-  if (distance > height) {
-    return 5;
-  }
-
-  // If the measured distance is extremely close to the sensor, the container is full.
-  if (distance <= fullDist) {
-    return 100;
-  }
-
-  const span = height - fullDist;
-  if (span <= 0) return 100;
-
-  // Linear calibration: (height - distance) / (height - fullDistance)
-  const fill = Math.round(((height - distance) / span) * 100);
-  return Math.max(0, Math.min(100, fill));
-};
-
-export const getValidFillDistance = (telemetry: {
+export interface FillTelemetry {
+  /** Campo FL enviado por el nodo y persistido por el backend. */
+  fill_pct?: number | null;
+  fill?: number | null;
   tof_cm?: number | null;
   ultrasonic_cm?: number | null;
-  fill?: number | null;
-} | undefined): number | undefined => {
+}
+
+const normalizeFill = (value: unknown): number | undefined => {
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return undefined;
+  if (n === NO_FILL_PCT) return NO_FILL_PCT;
+  return Math.max(0, Math.min(FULL_FILL_PCT, Math.round(n)));
+};
+
+/**
+ * Misma fórmula del firmware, sin localStorage:
+ *   fill% = (ALTURA - distancia) / (ALTURA - LLENO) * 100
+ * -1 = sin lectura. Se trunca para que 10.1 cm sea 99% y el LED siga verde.
+ */
+export const calculateFillPercentage = (distance?: number | null): number => {
+  const d = typeof distance === 'string' ? Number(distance) : distance;
+  if (typeof d !== 'number' || !Number.isFinite(d) || d <= 0) return NO_FILL_PCT;
+  const span = CONTAINER_HEIGHT_CM - CONTAINER_FULL_CM;
+  if (span <= 0) return NO_FILL_PCT;
+  if (d <= CONTAINER_FULL_CM) return FULL_FILL_PCT;
+  if (d >= CONTAINER_HEIGHT_CM) return 0;
+  return Math.max(0, Math.min(FULL_FILL_PCT - 1, Math.floor(((CONTAINER_HEIGHT_CM - d) / span) * 100)));
+};
+
+export const getValidFillDistance = (telemetry?: FillTelemetry | null): number | undefined => {
   if (!telemetry) return undefined;
-  // El ultrasonido es la fuente principal del nivel porque el laser del
-  // VL53L0X se refleja mal en el agua. El ToF queda como respaldo.
-  const ultrasonic = Number(telemetry.ultrasonic_cm);
-  if (isPlausibleDistance(ultrasonic)) return ultrasonic;
-  const tof = Number(telemetry.tof_cm);
-  if (isPlausibleDistance(tof)) return tof;
+  // El TOF manda el nivel; el ultrasonido queda solo como respaldo legacy.
+  const tof = typeof telemetry.tof_cm === 'string' ? Number(telemetry.tof_cm) : telemetry.tof_cm;
+  if (typeof tof === 'number' && Number.isFinite(tof) && tof > 0 && tof <= MAX_VALID_DISTANCE_CM) return tof;
+  const ultrasonic = typeof telemetry.ultrasonic_cm === 'string' ? Number(telemetry.ultrasonic_cm) : telemetry.ultrasonic_cm;
+  if (typeof ultrasonic === 'number' && Number.isFinite(ultrasonic) && ultrasonic > 0 && ultrasonic <= MAX_VALID_DISTANCE_CM) {
+    return ultrasonic;
+  }
   return undefined;
+};
+
+/** Único punto de entrada para el dashboard: prioriza FL, calcula si falta. */
+export const getFillPercentage = (telemetry?: FillTelemetry | null): number => {
+  if (!telemetry) return NO_FILL_PCT;
+  const reported = normalizeFill(telemetry.fill_pct ?? telemetry.fill);
+  if (reported !== undefined && reported >= 0) return reported;
+  const distance = getValidFillDistance(telemetry);
+  return distance === undefined ? NO_FILL_PCT : calculateFillPercentage(distance);
+};
+
+/** Etiqueta coherente con los LEDs: rojo=lleno, verde=vacío, parpadeo=sin lectura. */
+export const getFillLabel = (percent: number): string => {
+  if (percent === NO_FILL_PCT || percent < 0) return 'Sin lectura';
+  if (percent >= FULL_FILL_PCT) return 'Lleno (rojo)';
+  if (percent === 0) return 'Vacío (verde)';
+  return `${percent}%`;
 };

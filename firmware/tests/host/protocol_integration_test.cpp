@@ -29,7 +29,8 @@ int node_config_get_interval() { return interval; }
 void node_config_set_interval(unsigned long value) { interval=value; ++config_writes; }
 int node_config_get_deep_sleep() { return 0; }
 bool node_config_is_ap_active() { return false; }
-SensorData sensor_read_all() { SensorData d={}; d.batt_voltage=3.8; d.distance_cm=70; return d; }
+static SensorData node_sensor_data = {};
+SensorData sensor_read_all() { node_sensor_data.batt_voltage=3.8; node_sensor_data.distance_cm=70; return node_sensor_data; }
 bool lora_check_health() { return true; }
 bool lora_cad_wait_channel_free(uint32_t) { return true; }
 bool lora_send(const uint8_t* data,size_t len) { transmissions.emplace_back(std::string((const char*)data,len)); return true; }
@@ -50,7 +51,9 @@ static String state_for(uint32_t cid) {
 int main() {
   Preferences::reset(); node_store_init(); router_init(); report_init(); command_init();
   assert(node_whitelist_add("N1"));
-  assert(report_send()); assert(telemetry.length() <= 220); gateway_receive(telemetry);
+  assert(report_send()); assert(telemetry.length() <= 220);
+  assert(telemetry.indexOf(",FL-1") > 0); // sin lectura = parpadeo rojo
+  gateway_receive(telemetry);
   assert(node_store_find("N1")->protocol_version==2 && node_store_find("N1")->session!=0);
   assert(std::string(node_store_find("N1")->device_uid)=="020000FFFE000001");
   uint32_t cid=0;
@@ -73,5 +76,10 @@ int main() {
   gateway_receive(reading); assert(node_store_find("N1")->expected_interval_ms==9000);
   const uint32_t duplicates=node_store_find("N1")->duplicates;
   gateway_receive(reading); assert(node_store_find("N1")->duplicates==duplicates+1);
-  std::cout << "Integracion real gateway/nodo: telemetria V2, comando CRC/CID, ACK correlacionado e idempotencia OK\n";
+  // Contrato de llenado extremo a extremo: 9 mm -> TOF1/FL100 y cabe en 220 B.
+  node_sensor_data.tof_mm=9;
+  assert(report_send()); assert(telemetry.length() <= 220);
+  assert(telemetry.indexOf(",TOF1,")>0 && telemetry.indexOf(",FL100,")>0);
+  node_sensor_data.tof_mm=0;
+  std::cout << "Integracion real gateway/nodo: telemetria V2, llenado FL, comando CRC/CID, ACK correlacionado e idempotencia OK\n";
 }

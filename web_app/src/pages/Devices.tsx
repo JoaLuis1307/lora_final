@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { deviceService, Device } from '../services/deviceService';
+import { deviceService, Device, isDeviceConnected } from '../services/deviceService';
 import DeviceControl from '../components/DeviceControl';
 import { mapService, MapPoint } from '../services/mapService';
 import { getWsUrl } from '../services/config';
@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { containerStagger, fadeSlideUp } from '../shared/animations';
-import { calculateFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
+import { getFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
 import { resolveBatteryPercent } from '../utils/battery';
 const StyledDialog = Dialog as any;
 const StyledTextField = TextField as any;
@@ -344,8 +344,9 @@ const Devices: React.FC = () => {
               if (d.device_id === parsed.device_id) {
                 const rssi = parsed.data.rssi;
                 return { 
-                  ...d, 
-                  status: 'online', // Telemetry arrival signifies active/online state
+                  ...d,
+                  // El estado lo decide el backend (Warning incluido); no lo
+                  // sobrescribimos con 'online' al llegar telemetría.
                   battery_level: resolveBatteryPercent(parsed.data, d.battery_level ?? 100),
                   signal_strength: rssi !== undefined ? rssi : d.signal_strength,
                   last_seen: new Date().toISOString()
@@ -438,12 +439,13 @@ const Devices: React.FC = () => {
 
 
   const totalDevices = devices.length;
-  const onlineDevices = devices.filter(d => d.status?.toLowerCase() === 'online').length;
-  const offlineDevices = devices.filter(d => d.status?.toLowerCase() !== 'online').length;
+  const onlineDevices = devices.filter(d => isDeviceConnected(d.status)).length;
+  const offlineDevices = devices.filter(d => !isDeviceConnected(d.status)).length;
   const alertDevices = devices.filter(d => {
     const t = telemetry[d.device_id] || {};
-    const isFull = t.is_full === 1 || t.status_text === 'FULL';
-    return isFull || d.status?.toLowerCase() === 'warning' || d.status?.toLowerCase() === 'alert';
+    const fillPct = getFillPercentage(t);
+    const isFull = fillPct >= 100 || t.is_full === 1 || t.status_text === 'FULL';
+    return isFull || fillPct < 0 || d.status?.toLowerCase() === 'warning' || d.status?.toLowerCase() === 'alert';
   }).length;
 
   const filteredDevices = devices.filter(device => {
@@ -974,7 +976,7 @@ const Devices: React.FC = () => {
                     </Typography>
                   </Box>
                   <Box sx={{ px: 1.5, py: 0.5, borderRadius: '8px', bgcolor: 'rgba(255,255,255,0.02)', display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Wifi size={12} color={gw.status?.toLowerCase() === 'online' ? '#2dd4bf' : '#ef4444'} />
+                    <Wifi size={12} color={isDeviceConnected(gw.status) ? '#2dd4bf' : '#ef4444'} />
                     <Typography variant="caption" sx={{ fontWeight: 700 }}>
                       Señal: {gw.signal_strength} dBm
                     </Typography>
@@ -1028,7 +1030,7 @@ const Devices: React.FC = () => {
                       {nodesForGw.map((device) => {
                         const deviceTelemetry = telemetry[device.device_id] || {};
                         const fillDistance = getValidFillDistance(deviceTelemetry);
-                        const fillPct = fillDistance !== undefined ? calculateFillPercentage(fillDistance) : undefined;
+                        const fillPct = getFillPercentage(deviceTelemetry);
                         const isObstructed = deviceTelemetry.obstacle === 1;
                         const aq = deviceTelemetry.air_quality ?? '--';
                         const currentRssi = deviceTelemetry.rssi !== undefined ? deviceTelemetry.rssi : device.signal_strength;
@@ -1079,14 +1081,12 @@ const Devices: React.FC = () => {
 
                             <TableCell sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'nowrap', overflow: 'hidden' }}>
-                                {fillDistance !== undefined && fillPct !== undefined && (
-                                  <Chip 
-                                    size="small"
-                                    icon={<Activity size={10} style={{ color: fillPct === -1 ? '#ea4335' : '#34a853' }} />} 
-                                    label={fillPct === -1 ? 'Fuera de Rango' : `Llenado: ${fillPct}% (${fillDistance} cm)`} 
-                                    sx={{ height: 20, fontSize: 9.5, fontWeight: 700, fontFamily: 'monospace', bgcolor: fillPct === -1 ? 'rgba(234,67,53,0.08)' : 'rgba(52,168,83,0.08)', color: fillPct === -1 ? '#ea4335' : '#34a853', border: 'none', flexShrink: 0 }} 
-                                  />
-                                )}
+                                <Chip
+                                  size="small"
+                                  icon={<Activity size={10} style={{ color: fillPct < 0 || fillPct >= 100 ? '#ea4335' : fillPct >= 75 ? '#f9ab00' : '#34a853' }} />}
+                                  label={fillPct < 0 ? 'Sin lectura' : fillPct >= 100 ? `LLENO: ${fillPct}%` : `Llenado: ${fillPct}%${fillDistance !== undefined ? ` (${fillDistance} cm)` : ''}`}
+                                  sx={{ height: 20, fontSize: 9.5, fontWeight: 700, fontFamily: 'monospace', bgcolor: fillPct < 0 || fillPct >= 100 ? 'rgba(234,67,53,0.08)' : 'rgba(52,168,83,0.08)', color: fillPct < 0 || fillPct >= 100 ? '#ea4335' : '#34a853', border: 'none', flexShrink: 0 }}
+                                />
                                 <Chip 
                                   size="small"
                                   icon={<TriangleAlert size={10} style={{ color: isObstructed ? '#ea4335' : '#34a853' }} />} 
@@ -1273,7 +1273,7 @@ const Devices: React.FC = () => {
                     {independentNodes.map((device) => {
                       const deviceTelemetry = telemetry[device.device_id] || {};
                       const fillDistance = getValidFillDistance(deviceTelemetry);
-                      const fillPct = fillDistance !== undefined ? calculateFillPercentage(fillDistance) : undefined;
+                      const fillPct = getFillPercentage(deviceTelemetry);
                       const isObstructed = deviceTelemetry.obstacle === 1;
                       const aq = deviceTelemetry.air_quality ?? '--';
                       const currentRssi = deviceTelemetry.rssi !== undefined ? deviceTelemetry.rssi : device.signal_strength;
@@ -1321,14 +1321,12 @@ const Devices: React.FC = () => {
 
                           <TableCell sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'nowrap', overflow: 'hidden' }}>
-                              {fillDistance !== undefined && fillPct !== undefined && (
-                                <Chip 
-                                  size="small"
-                                  icon={<Activity size={10} style={{ color: fillPct === -1 ? '#ea4335' : '#34a853' }} />} 
-                                  label={fillPct === -1 ? 'Fuera de Rango' : `Llenado: ${fillPct}% (${fillDistance} cm)`} 
-                                  sx={{ height: 20, fontSize: 9.5, fontWeight: 700, fontFamily: 'monospace', bgcolor: fillPct === -1 ? 'rgba(234,67,53,0.08)' : 'rgba(52,168,83,0.08)', color: fillPct === -1 ? '#ea4335' : '#34a853', border: 'none', flexShrink: 0 }} 
-                                />
-                              )}
+                              <Chip
+                                size="small"
+                                icon={<Activity size={10} style={{ color: fillPct < 0 || fillPct >= 100 ? '#ea4335' : fillPct >= 75 ? '#f9ab00' : '#34a853' }} />}
+                                label={fillPct < 0 ? 'Sin lectura' : fillPct >= 100 ? `LLENO: ${fillPct}%` : `Llenado: ${fillPct}%${fillDistance !== undefined ? ` (${fillDistance} cm)` : ''}`}
+                                sx={{ height: 20, fontSize: 9.5, fontWeight: 700, fontFamily: 'monospace', bgcolor: fillPct < 0 || fillPct >= 100 ? 'rgba(234,67,53,0.08)' : 'rgba(52,168,83,0.08)', color: fillPct < 0 || fillPct >= 100 ? '#ea4335' : '#34a853', border: 'none', flexShrink: 0 }}
+                              />
                               <Chip 
                                 size="small"
                                 icon={<TriangleAlert size={10} style={{ color: isObstructed ? '#ea4335' : '#34a853' }} />} 

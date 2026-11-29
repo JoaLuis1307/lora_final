@@ -14,7 +14,7 @@ import RouteMap from '../components/dashboard/RouteMap/RouteMap';
 import { routeService, RouteData } from '../services/routeService';
 import { deviceService, Device } from '../services/deviceService';
 import { mapService, MapPoint } from '../services/mapService';
-import { calculateFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
+import { getFillPercentage } from '../utils/fillCalculator';
 
 const DEPOT: [number, number] = [-71.5375, -16.4090]; // Yanahuara municipal depot center
 
@@ -184,8 +184,7 @@ const RoutesPage: React.FC = () => {
       let fill = 50; // fallback
       if (associated) {
         const dt = telemetry[associated.device_id] || {};
-        const dist = getValidFillDistance(dt);
-        if (dist !== undefined) fill = calculateFillPercentage(dist);
+        fill = getFillPercentage(dt);
       }
       return {
         id: bin.id!,
@@ -202,8 +201,7 @@ const RoutesPage: React.FC = () => {
         let fill = 45;
         if (associated) {
           const dt = telemetry[associated.device_id] || {};
-          const dist = getValidFillDistance(dt);
-          if (dist !== undefined) fill = calculateFillPercentage(dist);
+          fill = getFillPercentage(dt);
         }
         return {
           id: bin.id!,
@@ -281,7 +279,8 @@ const RoutesPage: React.FC = () => {
   );
 
   const getStopFillColor = (fill: number) => {
-    if (fill >= 90) return '#f28b82'; // critical red
+    if (fill < 0) return '#94a3b8'; // sin lectura
+    if (fill >= 100) return '#f28b82'; // LED rojo / umbral real
     if (fill >= 70) return '#fdd663'; // warning amber
     return '#81c995'; // optimal green
   };

@@ -3,6 +3,7 @@ import { db, Telemetry } from '../../db/db';
 import { config } from '../../config/env';
 import { influxService } from '../../db/influx';
 import { devicesService } from '../devices/devices.service';
+import { computeFillPercent, normalizeFillPercent, FULL_FILL_PCT, NO_FILL_PCT } from '../../config/thresholds';
 
 export const telemetryService = {
   
@@ -31,6 +32,9 @@ export const telemetryService = {
             air_quality: latestFromInflux.air_quality !== undefined && latestFromInflux.air_quality !== null ? Number(latestFromInflux.air_quality) : telemetry.air_quality,
             ultrasonic_cm: latestFromInflux.ultrasonic_cm !== undefined && latestFromInflux.ultrasonic_cm !== null ? Number(latestFromInflux.ultrasonic_cm) : telemetry.ultrasonic_cm,
             tof_cm: latestFromInflux.tof_cm !== undefined && latestFromInflux.tof_cm !== null ? Number(latestFromInflux.tof_cm) : telemetry.tof_cm,
+            fill_pct: latestFromInflux.fill_pct !== undefined && latestFromInflux.fill_pct !== null
+              ? Number(latestFromInflux.fill_pct)
+              : (telemetry.fill_pct ?? NO_FILL_PCT),
             obstacle: latestFromInflux.obstacle !== undefined && latestFromInflux.obstacle !== null ? Number(latestFromInflux.obstacle) : telemetry.obstacle,
             altitude: latestFromInflux.altitude !== undefined && latestFromInflux.altitude !== null ? Number(latestFromInflux.altitude) : telemetry.altitude,
             satellites: latestFromInflux.satellites !== undefined && latestFromInflux.satellites !== null ? Number(latestFromInflux.satellites) : telemetry.satellites,
@@ -84,6 +88,7 @@ export const telemetryService = {
           air_quality: telemetryToSave.air_quality,
           ultrasonic_cm: telemetryToSave.ultrasonic_cm,
           tof_cm: telemetryToSave.tof_cm,
+          fill_pct: telemetryToSave.fill_pct ?? NO_FILL_PCT,
           obstacle: telemetryToSave.obstacle,
           altitude: telemetryToSave.altitude,
           satellites: telemetryToSave.satellites,
@@ -143,6 +148,7 @@ export const telemetryService = {
             air_quality: t.air_quality,
             ultrasonic_cm: Number(t.ultrasonic_cm),
             tof_cm: Number(t.tof_cm),
+            fill_pct: t.fill_pct !== undefined && t.fill_pct !== null ? Number(t.fill_pct) : NO_FILL_PCT,
             obstacle: t.obstacle,
             altitude: Number(t.altitude),
             satellites: t.satellites,
@@ -290,6 +296,18 @@ export const telemetryService = {
       const rawBattery = toNumber(data.battery);
       const sequenceValue = toNumber(data.sequence) ?? 0;
 
+      // El campo FL del nodo es la fuente de verdad del llenado. Si es un
+      // reporte antiguo sin FL, se calcula con la misma fórmula usando TOF.
+      const reportedFill = normalizeFillPercent(data.fill_pct ?? data.FL);
+      const tofDistance = toNumber(data.tof_cm);
+      const ultrasonicDistance = toNumber(data.ultrasonic_cm);
+      const fallbackDistance = tofDistance !== undefined && tofDistance > 0
+        ? tofDistance
+        : (ultrasonicDistance !== undefined && ultrasonicDistance > 0 ? ultrasonicDistance : undefined);
+      const fill_pct = reportedFill !== undefined && reportedFill >= 0
+        ? reportedFill
+        : (fallbackDistance !== undefined ? computeFillPercent(fallbackDistance) : NO_FILL_PCT);
+
       let battery_level = 100;
       if (explicitPct !== undefined) {
         battery_level = Math.round(Math.max(0, Math.min(100, explicitPct)));
@@ -318,6 +336,7 @@ export const telemetryService = {
         air_quality: Number(data.air_quality ?? 100),
         ultrasonic_cm: Number(data.ultrasonic_cm ?? data.tof_cm ?? 0),
         tof_cm: Number(data.tof_cm ?? data.ultrasonic_cm ?? 0),
+        fill_pct,
         obstacle: Number(data.obstacle || 0),
         altitude: Number(data.altitude ?? 2335),
         satellites: Number(data.satellites ?? 10),
@@ -348,23 +367,18 @@ export const telemetryService = {
       // 2. Save in database
       const savedTelemetry = await this.saveTelemetry(fastify, telemetryEntry);
       
-      // 3. Estimate Status and Battery based on container fill level, signal strength (RSSI), battery, and noise (SNR)
-      // El ultrasonido es la fuente principal del nivel porque el laser del
-      // VL53L0X se refleja mal en el agua. El ToF queda solo como respaldo.
-      const fillDistance = telemetryEntry.ultrasonic_cm > 0
-        ? telemetryEntry.ultrasonic_cm
-        : telemetryEntry.tof_cm > 0
-          ? telemetryEntry.tof_cm
-          : undefined;
-      
+      // 3. Estado: el contenedor se considera lleno exactamente cuando el LED
+      // del nodo está rojo (FL=100 / 10 cm), no a 15 cm. Sin lectura (FL=-1)
+      // también se marca Warning, igual que el parpadeo rojo del hardware.
       let status: 'Online' | 'Warning' | 'Offline' = 'Online';
       if (
-        (fillDistance !== undefined && fillDistance <= 15) ||
+        fill_pct === NO_FILL_PCT ||
+        fill_pct >= FULL_FILL_PCT ||
         battery_level <= 15 ||
         telemetryEntry.rssi <= -95 ||
         telemetryEntry.snr <= 1.0
       ) {
-        status = 'Warning'; // Warning due to low battery, weak signal, high noise, or full container
+        status = 'Warning';
       }
 
       // Extract dynamic GPS coordinates sent by MQTT broker
@@ -439,6 +453,7 @@ export const telemetryService = {
         device_id: nodeId,
         data: {
           ...(savedTelemetry as any),
+          fill_pct: (savedTelemetry as any)?.fill_pct ?? fill_pct,
           battery: battery_level,
           battery_level: battery_level,
           batt_current_ma: telemetryEntry.batt_current_ma,

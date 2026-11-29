@@ -10,8 +10,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { Box } from '@mui/material';
 import { RouteData } from '../../../services/routeService';
 import { mapService, MapPoint } from '../../../services/mapService';
-import { deviceService, Device } from '../../../services/deviceService';
-import { calculateFillPercentage, getValidFillDistance } from '../../../utils/fillCalculator';
+import { deviceService, Device, isDeviceConnected } from '../../../services/deviceService';
+import { getFillPercentage } from '../../../utils/fillCalculator';
 import { getMapStyle, fetchOsrmRoute } from '../../../services/mapStyles';
 
 interface RouteMapProps {
@@ -290,15 +290,14 @@ const RouteMap = forwardRef<any, RouteMapProps>(({
       
       const linkedDevice = devices.find(d => (d as any).map_point_id === point.id);
       const deviceTelemetry = linkedDevice ? telemetry[linkedDevice.device_id] : null;
-      const isOnline = linkedDevice?.status?.toLowerCase() === 'online';
+      const isOnline = isDeviceConnected(linkedDevice?.status);
       
-      // Calculate fill level using dynamic utility
-      const dist = getValidFillDistance(deviceTelemetry);
-      const level = isOnline && dist !== undefined ? calculateFillPercentage(dist) : 0;
-      
+      // Mismo porcentaje que el firmware (FL first, fórmula como fallback).
+      const level = getFillPercentage(deviceTelemetry);
+
       // Match Google Colors for consistency with main MapPreview
-      const isFull = level >= 90;
-      const stateColor = level >= 90 ? '#ea4335' : (level >= 70 ? '#f9ab00' : '#34a853');
+      const isFull = level >= 100;
+      const stateColor = level < 0 ? '#94a3b8' : level >= 100 ? '#ea4335' : (level >= 75 ? '#f9ab00' : '#34a853');
       const color = isOnline ? stateColor : (isDark ? '#3c4043' : '#cbd5e1');
 
       const cached = markersCache.current.get(markerId);
@@ -346,10 +345,10 @@ const RouteMap = forwardRef<any, RouteMapProps>(({
             <div style="background: ${isDark ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.02)'}; padding: 20px; border-radius: 22px; border: 1px solid ${borderColor};">
               <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 12px;">
                 <span style="font-size: 11px; font-weight: 800; color: ${mutedTextColor}; text-transform: uppercase; letter-spacing: 0.05em;">Llenado</span>
-                <span style="font-size: 32px; font-weight: 900; color: ${color}; line-height: 1; letter-spacing: -0.04em;">${level}<span style="font-size: 16px; opacity: 0.6; margin-left: 2px;">%</span></span>
+                <span style="font-size: ${level < 0 ? 14 : 32}px; font-weight: 900; color: ${color}; line-height: 1; letter-spacing: -0.04em;">${level < 0 ? 'Sin lectura' : `${level}<span style="font-size: 16px; opacity: 0.6; margin-left: 2px;">%</span>`}</span>
               </div>
               <div style="height: 12px; background: ${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)'}; border-radius: 20px; overflow: hidden; position: relative;">
-                <div style="width: ${level}%; height: 100%; background: linear-gradient(90deg, ${color}, ${color}dd); border-radius: 20px;"></div>
+                <div style="width: ${level < 0 ? 0 : level}%; height: 100%; background: linear-gradient(90deg, ${color}, ${color}dd); border-radius: 20px;"></div>
               </div>
             </div>
           ` : ''}

@@ -49,6 +49,7 @@ model Telemetry {
   air_quality   Int
   ultrasonic_cm Float
   tof_cm        Float
+  fill_pct      Int      @default(-1)
   obstacle      Int      @default(0)
   altitude      Float
   satellites    Int

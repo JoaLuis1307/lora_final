@@ -1286,12 +1286,13 @@ function upds(d){
   sv('s_ir',d.ir_obstacle!=null?(d.ir_obstacle?'Detectado':'Libre'):'--','');
   sv('s_tof',d.tof_cm!=null?d.tof_cm.toFixed(1):'--','cm');
   if(d.tof_cm!=null)pushNH(nhist.tof,d.tof_cm);
-  // Indicador de nivel: mismo umbral unico que los LEDs (<=10 cm = lleno).
+  // Indicador de nivel: usa el MISMO fill_pct que se envía al dashboard.
   var st=$('s_tof_state');
   if(st){
-    if(d.tof_enabled===false||d.tof_cm==null){st.textContent='Nivel: SIN LECTURA';st.style.color='#b91c1c';}
-    else if(d.tof_cm<=10.0){st.textContent='Nivel: LLENO (rojo)';st.style.color='#dc2626';}
-    else{st.textContent='Nivel: VACIO (verde)';st.style.color='#16a34a';}
+    if(d.tof_enabled===false||d.fill_pct==null||d.fill_pct<0){st.textContent='Nivel: SIN LECTURA';st.style.color='#b91c1c';}
+    else if(d.fill_pct>=100){st.textContent='Nivel: LLENO (rojo) 100%';st.style.color='#dc2626';}
+    else if(d.fill_pct===0){st.textContent='Nivel: VACIO (verde) 0%';st.style.color='#16a34a';}
+    else{st.textContent='Nivel: '+d.fill_pct+'% (verde)';st.style.color='#16a34a';}
   }
   updTofCal(d);
 

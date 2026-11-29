@@ -62,6 +62,18 @@ int main() {
   report_init();
   assert(report_send());
   assert(sent.indexOf("SF9,BD250000,CR6,TXP14")>=0);
+  // Sin lectura: TOF -1 y FL -1 (mismo estado del LED rojo intermitente).
+  assert(sent.indexOf(",TOF-1,IR0,FL-1")>=0);
+  // 9 mm => TOF redondeado a 1 cm y contenedor lleno (LED rojo).
+  data.tof_mm=9; data.obstacle=true;
+  assert(report_send() && sent.indexOf(",TOF1,IR1,FL100")>=0);
+  data.tof_mm=100; data.obstacle=false;
+  assert(report_send() && sent.indexOf(",TOF10,IR0,FL100")>=0);
+  data.tof_mm=550;
+  assert(report_send() && sent.indexOf(",TOF55,IR0,FL50")>=0);
+  data.tof_mm=1000;
+  assert(report_send() && sent.indexOf(",TOF100,IR0,FL0")>=0);
+  data.tof_mm=0;
   int count=transmissions;
   data.batt_consumed_mah=std::numeric_limits<float>::max();
   data.batt_energy_consumed_mwh=std::numeric_limits<float>::max();

@@ -54,6 +54,7 @@ class InfluxService {
         .intField('air_quality', telemetry.air_quality ?? 0)
         .floatField('ultrasonic_cm', telemetry.ultrasonic_cm ?? 0)
         .floatField('tof_cm', telemetry.tof_cm ?? 0)
+        .intField('fill_pct', telemetry.fill_pct ?? -1)
         .intField('obstacle', telemetry.obstacle ?? 0)
         .floatField('altitude', telemetry.altitude ?? 0)
         .intField('satellites', telemetry.satellites ?? 0)
@@ -163,6 +164,7 @@ class InfluxService {
               air_quality: o.air_quality,
               ultrasonic_cm: o.ultrasonic_cm,
               tof_cm: o.tof_cm,
+              fill_pct: o.fill_pct !== undefined && o.fill_pct !== null ? Number(o.fill_pct) : -1,
               obstacle: o.obstacle,
               altitude: o.altitude,
               satellites: o.satellites,
@@ -241,6 +243,7 @@ class InfluxService {
               air_quality: o.air_quality,
               ultrasonic_cm: o.ultrasonic_cm,
               tof_cm: o.tof_cm,
+              fill_pct: o.fill_pct !== undefined && o.fill_pct !== null ? Number(o.fill_pct) : -1,
               obstacle: o.obstacle,
               altitude: o.altitude,
               satellites: o.satellites,
@@ -317,6 +320,7 @@ class InfluxService {
               air_quality: o.air_quality,
               ultrasonic_cm: o.ultrasonic_cm,
               tof_cm: o.tof_cm,
+              fill_pct: o.fill_pct !== undefined && o.fill_pct !== null ? Number(o.fill_pct) : -1,
               obstacle: o.obstacle,
               altitude: o.altitude,
               satellites: o.satellites,

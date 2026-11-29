@@ -7,10 +7,10 @@ import {
 import {
   Trash2, Cpu, AlertTriangle, Activity, MapPin, ArrowUpRight, Signal, RefreshCw
 } from 'lucide-react';
-import { deviceService, Device } from '../services/deviceService';
+import { deviceService, Device, isDeviceConnected } from '../services/deviceService';
 import { mapService, MapPoint } from '../services/mapService';
 import MapPreview from '../components/dashboard/MapPreview/MapPreview';
-import { calculateFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
+import { getFillPercentage } from '../utils/fillCalculator';
 
 const googlePaper = (t: any) => ({
   bgcolor: t.palette.mode === 'dark' ? 'rgba(30, 31, 32, 0.55)' : '#ffffff',
@@ -67,25 +67,22 @@ const Overview: React.FC = () => {
       const associatedDevice = devices.find(d => d.map_point_id === bin.id && d.registered);
       if (associatedDevice) {
         const dt = telemetry[associatedDevice.device_id] || {};
-        const fillDistance = getValidFillDistance(dt);
-        if (fillDistance !== undefined) {
-          const fill = calculateFillPercentage(fillDistance);
-          if (fill < 0) return; // reading out of range: exclude from the average
-          totalFill += fill;
-          filledCount++;
-          if (fill >= 90) {
-            criticalCount++;
-          }
+        const fill = getFillPercentage(dt);
+        if (fill < 0) return; // sin lectura: excluir del promedio
+        totalFill += fill;
+        filledCount++;
+        if (fill >= 100) {
+          criticalCount++;
         }
       }
     });
 
-    const avg = filledCount > 0 ? Math.round(totalFill / filledCount) : 48; // fallback
+    const avg = filledCount > 0 ? Math.round(totalFill / filledCount) : 0;
     return { avgFill: avg, filledBinsCount: filledCount, criticalBinsCount: criticalCount };
   }, [binsList, devices, telemetry]);
 
   // IoT stats
-  const onlineDevices = useMemo(() => devices.filter(d => d.status?.toLowerCase() === 'online').length, [devices]);
+  const onlineDevices = useMemo(() => devices.filter(d => isDeviceConnected(d.status)).length, [devices]);
   const totalDevices = devices.length;
 
   // Real-time network RF link calculations from database telemetry
@@ -104,16 +101,13 @@ const Overview: React.FC = () => {
       let fill = 0;
       if (associatedDevice) {
         const dt = telemetry[associatedDevice.device_id] || {};
-        const fillDistance = getValidFillDistance(dt);
-        if (fillDistance !== undefined) {
-          fill = calculateFillPercentage(fillDistance);
-        }
+        fill = getFillPercentage(dt);
       }
       return {
         id: bin.id,
         name: bin.name,
         fill,
-        severity: fill >= 90 ? 'error' : 'warning' as 'error' | 'warning'
+        severity: fill >= 100 ? 'error' : 'warning' as 'error' | 'warning'
       };
     }).filter(b => b.fill >= 75)
       .sort((a, b) => b.fill - a.fill)

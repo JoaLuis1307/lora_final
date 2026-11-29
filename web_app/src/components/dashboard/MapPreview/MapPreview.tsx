@@ -17,11 +17,11 @@ import {
   MapPin, Satellite, Moon, Sun, Lock, Unlock,
 } from 'lucide-react';
 import { mapService, MapPoint } from '../../../services/mapService';
-import { deviceService, Device } from '../../../services/deviceService';
+import { deviceService, Device, isDeviceConnected } from '../../../services/deviceService';
 import { getWsUrl } from '../../../services/config';
 import { useAuth } from '../../../context/AuthContext';
 import { applyTheme, getStoredTheme } from '../../../utils/theme';
-import { calculateFillPercentage, getValidFillDistance } from '../../../utils/fillCalculator';
+import { getFillPercentage } from '../../../utils/fillCalculator';
 import { resolveBatteryPercent } from '../../../utils/battery';
 import { getMapStyle, searchPlaces, fetchOsrmRoute } from '../../../services/mapStyles';
 
@@ -281,15 +281,8 @@ const MapPreview: React.FC<MapPreviewProps> = ({
               ...prev,
               [parsed.device_id]: parsed.data
             }));
-            setDevices(prev => prev.map(d => {
-              if (d.device_id === parsed.device_id) {
-                const fillDistance = getValidFillDistance(parsed.data);
-                const fillPct = calculateFillPercentage(fillDistance);
-                const status = fillPct >= 90 ? 'Warning' : 'Online';
-                return { ...d, status, last_seen: new Date().toISOString() };
-              }
-              return d;
-            }));
+            // El estado (Warning/Online/Offline) llega en `device_update`;
+            // no lo recalculamos aquí para no anular la decisión del backend.
           }
         } catch (err) {
           console.error('[MAP WEBSOCKET] Error decodificando telemetría en mapa:', err);
@@ -418,17 +411,17 @@ const MapPreview: React.FC<MapPreviewProps> = ({
       `;
     }
 
-    const fillDistance = getValidFillDistance(deviceTelemetry);
-    let fillPct = 24;
-    if (fillDistance !== undefined) {
-      fillPct = calculateFillPercentage(fillDistance);
-    }
+    const fillPct = getFillPercentage(deviceTelemetry);
     const showBinIndicator = point.type === 'bin' || point.type === 'Reciclaje' || linkedDevice?.type?.toLowerCase() === 'nodo sensor';
 
-    // Status Badges
-    const statusDotColor = isOnline ? '#34a853' : '#5f6368';
-    const statusBgColor = isOnline ? (isDark ? 'rgba(196,252,209,0.08)' : 'rgba(24,128,56,0.08)') : (isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)');
-    const statusTextColor = isOnline ? (isDark ? '#34a853' : '#137333') : (isDark ? '#c4c7c5' : '#5f6368');
+    // Status Badges: Warning se muestra tal cual lo decide el backend/hardware.
+    const isWarning = linkedDevice?.status?.toLowerCase() === 'warning';
+    const statusLabel = isWarning ? 'ADVERTENCIA' : isOnline ? 'EN LÍNEA' : 'DESCONECTADO';
+    const statusDotColor = isWarning ? '#f59e0b' : isOnline ? '#34a853' : '#5f6368';
+    const statusBgColor = isWarning
+      ? (isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.08)')
+      : isOnline ? (isDark ? 'rgba(196,252,209,0.08)' : 'rgba(24,128,56,0.08)') : (isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)');
+    const statusTextColor = isWarning ? '#b45309' : isOnline ? (isDark ? '#34a853' : '#137333') : (isDark ? '#c4c7c5' : '#5f6368');
 
     const typeLabel = linkedDevice?.type?.toLowerCase() === 'gateway' ? 'Gateway Concentrador' : 'Nodo Sensor LoRa P2P';
 
@@ -445,7 +438,7 @@ const MapPreview: React.FC<MapPreviewProps> = ({
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <div style="padding:4px 10px;border-radius:100px;background:${statusBgColor};color:${statusTextColor};display:flex;align-items:center;gap:5px;font-weight:700;font-size:10px;letter-spacing:0.02em">
             <div style="width:5px;height:5px;border-radius:50%;background:${statusDotColor}"></div>
-            <span>${isOnline ? 'EN LÍNEA' : 'DESCONECTADO'}</span>
+            <span>${statusLabel}</span>
           </div>
           ${editMode ? `
           <button onclick="window.editMapPoint(${point.id})" style="background:none;border:none;color:${tc};cursor:pointer;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;transition:background 0.2s" onmouseover="this.style.background='${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'}'" onmouseout="this.style.background='none'" title="Editar Punto">
@@ -467,10 +460,10 @@ const MapPreview: React.FC<MapPreviewProps> = ({
           <div style="display:flex;flex-direction:column;gap:6px;margin:2px 0">
             <div style="display:flex;justify-content:space-between;align-items:baseline">
               <span style="font-size:11px;font-weight:500;color:${mc}">Nivel de llenado</span>
-              <span style="font-size:${fillPct === -1 ? '13px' : '22px'};font-weight:700;color:${fillPct === -1 ? '#94a3b8' : accentColor}">${fillPct === -1 ? 'Fuera de Rango' : `${fillPct}%`}</span>
+              <span style="font-size:${fillPct < 0 ? '13px' : '22px'};font-weight:700;color:${fillPct < 0 ? '#94a3b8' : accentColor}">${fillPct < 0 ? 'Sin lectura' : `${fillPct}%`}</span>
             </div>
             <div style="height:6px;background:${isDark ? '#3c4043' : '#f1f3f4'};border-radius:100px;overflow:hidden">
-              <div style="width:${fillPct === -1 ? 0 : fillPct}%;height:100%;background:${fillPct === -1 ? '#94a3b8' : accentColor};border-radius:100px;transition:width 0.4s"></div>
+              <div style="width:${fillPct < 0 ? 0 : fillPct}%;height:100%;background:${fillPct < 0 ? '#94a3b8' : accentColor};border-radius:100px;transition:width 0.4s"></div>
             </div>
           </div>` : ''}
 
@@ -588,11 +581,7 @@ const MapPreview: React.FC<MapPreviewProps> = ({
       filteredPoints = dbPoints.filter(point => {
         const linkedDevice = devices.find(d => d.map_point_id === point.id);
         const dt = linkedDevice ? telemetry[linkedDevice.device_id] : null;
-        const fillDistance = getValidFillDistance(dt);
-        let fillPct = 24;
-        if (fillDistance !== undefined) {
-          fillPct = calculateFillPercentage(fillDistance);
-        }
+        const fillPct = getFillPercentage(dt);
         return fillPct >= 75 || dt?.is_full === 1;
       });
     } else if (filterType === 'recycling') {
@@ -612,15 +601,11 @@ const MapPreview: React.FC<MapPreviewProps> = ({
       const id = `point-${point.id}`;
       currentMarkerIds.add(id);
       const linkedDevice = devices.find(d => d.map_point_id === point.id);
-      const isOnline = linkedDevice?.status?.toLowerCase() === 'online';
+      const isOnline = isDeviceConnected(linkedDevice?.status);
       const dt = linkedDevice ? telemetry[linkedDevice.device_id] : null;
 
-      const fillDistance = getValidFillDistance(dt);
-      let fillPct = 24;
-      if (fillDistance !== undefined) {
-        fillPct = calculateFillPercentage(fillDistance);
-      }
-      const isFull = fillPct >= 90 || dt?.is_full === 1;
+      const fillPct = getFillPercentage(dt);
+      const isFull = fillPct >= 100 || dt?.is_full === 1;
       const batt = dt ? resolveBatteryPercent(dt, linkedDevice?.battery_level ?? 0) : (linkedDevice?.battery_level ?? 0);
       const cached = markersCache.current.get(id);
       const el = cached?.element || document.createElement('div');
@@ -1079,14 +1064,13 @@ const MapPreview: React.FC<MapPreviewProps> = ({
 
             {dbPoints.map((point) => {
               const linkedDevice = devices.find(d => d.map_point_id === point.id);
-              const isOnline = linkedDevice?.status?.toLowerCase() === 'online';
+              const isOnline = isDeviceConnected(linkedDevice?.status);
               const dt = linkedDevice ? telemetry[linkedDevice.device_id] : null;
               const battery = dt ? resolveBatteryPercent(dt, linkedDevice?.battery_level ?? 85) : (linkedDevice?.battery_level ?? 85);
-              const fillDistance = getValidFillDistance(dt);
-              const fillLevel = fillDistance !== undefined ? calculateFillPercentage(fillDistance) : (dt?.fill_level ?? 0);
-              const isFull = fillLevel >= 90 || dt?.is_full === 1;
+              const fillLevel = getFillPercentage(dt);
+              const isFull = fillLevel >= 100 || dt?.is_full === 1;
               const rssi = dt?.rssi ?? dt?.signal_strength ?? -85;
-              const fillCol = fillLevel >= 90 ? 'error.main' : fillLevel >= 75 ? 'warning.main' : 'success.main';
+              const fillCol = fillLevel < 0 ? 'text.disabled' : fillLevel >= 100 ? 'error.main' : fillLevel >= 75 ? 'warning.main' : 'success.main';
 
               return (
                 <Paper
@@ -1141,10 +1125,10 @@ const MapPreview: React.FC<MapPreviewProps> = ({
                         <Box>
                           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', mb: 0.5 }}>
                             <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', textTransform: 'uppercase', fontSize: 9 }}>Capacidad</Typography>
-                            <Typography variant="caption" sx={{ fontWeight: 900, fontFamily: 'monospace', color: fillCol, fontSize: 11.5 }}>{fillLevel}%</Typography>
+                            <Typography variant="caption" sx={{ fontWeight: 900, fontFamily: 'monospace', color: fillCol, fontSize: 11.5 }}>{fillLevel < 0 ? 'Sin lectura' : `${fillLevel}%`}</Typography>
                           </Box>
                           <Box sx={{ height: 5, bgcolor: 'action.hover', borderRadius: 10, overflow: 'hidden' }}>
-                            <Box sx={{ height: '100%', width: `${fillLevel}%`, bgcolor: fillCol }} />
+                            <Box sx={{ height: '100%', width: `${fillLevel < 0 ? 0 : fillLevel}%`, bgcolor: fillCol }} />
                           </Box>
                         </Box>
                       )}

@@ -1,5 +1,11 @@
 import { API_URL } from './config';
 
+/** Warning también significa que el nodo sigue reportando: solo Offline corta la conexión. */
+export const isDeviceConnected = (status?: string | null): boolean => {
+  const s = status?.toLowerCase();
+  return s === 'online' || s === 'warning';
+};
+
 export interface Device {
   id: number;
   device_id: string;

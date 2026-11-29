@@ -18,6 +18,8 @@ Documentación del firmware del nodo. Describe cómo el sensor **VL53L0X (TOF)**
 
 La respuesta es **inmediata**: no hay histéresis, mediana ni debounce. En cuanto llega una lectura nueva, el LED cambia en ese mismo ciclo.
 
+El dashboard ya **no calcula el llenado por su cuenta**: el nodo calcula el mismo porcentaje con la señal del LED, lo envía como `FL` y el backend lo publica como `fill_pct`. Así `100%` en pantalla equivale a **LED rojo** y `Sin lectura` equivale a **rojo intermitente**.
+
 ---
 
 ## 2. Hardware y pines
@@ -66,8 +68,9 @@ tof_filtered_mm()     → lectura directa; conserva la última válida 1,5 s ant
         ▼
 sensor_level_distance_mm()  → ÚNICA fuente de nivel (solo TOF)
         │
-        ▼
-node_led_update()     → rojo si ≤100 mm, verde si >100 mm, parpadeo si 0 mm
+        ├─► node_led_update()      → rojo si ≤100 mm, verde si >100 mm, parpadeo si 0 mm
+        │
+        └─► sensor_fill_percent()  → FL 0..100 (o -1 sin lectura) para LoRa/dashboard
 ```
 
 ### 3.1. Lectura del sensor
@@ -81,7 +84,7 @@ node_led_update()     → rojo si ≤100 mm, verde si >100 mm, parpadeo si 0 mm
   - `8190/8191` (sin objetivo),
   - crudos fuera de `TOF_MIN_MM=30` … `TOF_MAX_MM=2000`.
 - `tof_is_too_close()` acepta crudos de **1..29 mm** aunque haya timeout: un objeto pegado al sensor debe marcar **rojo siempre**, nunca verde.
-- El valor reportado es el **crudo real**, no un `1 mm` ficticio (`TOF9` → `0.9 cm`).
+- El valor reportado se **redondea a cm enteros** (`9 mm` → `TOF1`, `100 mm` → `TOF10`). El `%` exacto viaja en `FL`, así que nunca aparece `TOF0` con el LED rojo.
 
 ### 3.2. Offset y calibración
 
@@ -169,14 +172,28 @@ También hay offset manual (se escribe en cm y se convierte a mm para NVS) y el 
 El payload del nodo incluye:
 
 ```
-...,TOF%d,...
+...,TOF%d,IR%d,FL%d,...
 ```
 
-donde el valor es `distancia_mm / 10` (**centímetros enteros**) o `-1` si no hay lectura.
+- `TOF`: distancia en **cm enteros redondeada** (`9 mm → 1`) o `-1` sin lectura.
+- `FL`: `fill_pct` calculado con la misma señal del LED: `0..100` o `-1` sin lectura.
+- `CRC` sigue siendo el último campo (no se tocó).
 
-El gateway parsea `TOF` como `tof_cm` (ver `firmware/gateway/src/services/parser_service.cpp`) y lo muestra como `TOF:%dcm`.
+El gateway parsea `TOF → tof_cm` y `FL → fill_pct` (`firmware/gateway/src/services/parser_service.cpp`). El backend persiste/emite `fill_pct` y el dashboard lo consume primero; la fórmula local solo es fallback para reportes antiguos.
 
-> Cambiar el payload a decimales requeriría modificar también el gateway/backend; por ahora se mantiene entero.
+### 7.1. Contrato único de llenado
+
+| Capa | Valor |
+|---|---|
+| Firmware | `NIVEL_ALTURA_MM=1000`, `NIVEL_LLENO_MM=100`, `FULL_THRESHOLD_MM=100` |
+| Fórmula | `fill = (1000 - distancia_mm) / (1000 - 100) * 100`, truncada; `distancia ≤ 100 mm → 100`, `≥ 1000 mm → 0` |
+| Sin lectura | `FL=-1` y `TOF=-1` → dashboard “Sin lectura” + `Warning` |
+| Lleno | `FL=100` → LED rojo fijo + `Warning` en backend |
+| Vacío | `FL=0` → LED verde fijo |
+| Backend | `backend/src/config/thresholds.ts` (misma fórmula, usada como fallback) |
+| Dashboard | `web_app/src/config/container.ts` + `getFillPercentage()` (sin `localStorage`) |
+
+> En el VPS, tras el despliegue, N3 debe estar en la **whitelist del portal del gateway**; si no, el gateway almacena el paquete pero no publica MQTT y el dashboard lo ve Offline a los 90 s.
 
 ---
 
@@ -186,14 +203,14 @@ Ejemplos de líneas esperadas:
 
 ```
 VL53L0X OK (largo alcance, 200 ms)
-[LED] distancia=0.9 cm (umbral 10.0 cm) -> ROJO (lleno/cerca)
+[LED] distancia=1.0 cm (umbral 10.0 cm) -> ROJO (lleno/cerca)
   Crudo: 0.9 cm  estado: 0  timeout: NO
 ```
 
 Si se acerca un objeto a 9 mm:
 
 ```
-[LED] distancia=0.9 cm (umbral 10.0 cm) -> ROJO (lleno/cerca)
+[LED] distancia=1.0 cm (umbral 10.0 cm) -> ROJO (lleno/cerca)
 ```
 
 Si el sensor está desactivado:
@@ -216,7 +233,11 @@ VL53L0X: DESACTIVADO (no se lee)
 | `firmware/node/src/services/node_config_service.cpp/.h` | NVS `t_offset`, `/api/config`, `/api/sensors` |
 | `firmware/node/web/index.html` | Portal de calibración e indicador de nivel |
 | `firmware/node/src/web/index_html.h` | HTML embebido generado |
-| `firmware/gateway/src/services/parser_service.cpp` | Parseo de `TOF` → `tof_cm` |
+| `firmware/gateway/src/services/parser_service.cpp` | Parseo de `TOF` → `tof_cm` y `FL` → `fill_pct` |
+| `backend/src/config/thresholds.ts` | Umbrales/fórmula del backend y normalización de `FL` |
+| `web_app/src/config/container.ts` | Umbrales del dashboard (sin calibración por navegador) |
+| `web_app/src/utils/fillCalculator.ts` | `getFillPercentage()`: `fill_pct` first, fallback con la misma fórmula |
+| `.github/workflows/deploy.yml` | Deploy automático apuntando a `/opt/ecolora` |
 
 ---
 
@@ -241,8 +262,11 @@ Binario a grabar: `firmware/build/node/node.ino.bin`.
 | Síntoma | Causa / acción |
 |---|---|
 | Cerca enciende verde, lejos rojo | Nivel eléctrico invertido → `LED_ACTIVE_HIGH` al revés (0 ↔ 1) y regrabar |
-| `TOF9` en verde | Falta el binario con `tof_is_too_close()` → regrabar |
+| `TOF1`/`FL100` en verde | Falta el firmware con `sensor_fill_percent()` y el umbral de 100 mm → regrabar nodo |
 | 10 cm en verde | Offset negativo aplicado al crudo → ya está bloqueado; regrabar |
 | Rojo intermitente | Timeout >1,5 s: revisar 3,3 V, GND, SDA/SCL, XSHUT y resistencias pull-up |
-| Portal no muestra `LLENO` | Revisar `/api/sensors` → `tof_cm` y `tof_enabled` |
+| Portal no muestra `LLENO` | Revisar `/api/sensors` → `fill_pct`, `tof_cm` y `tof_enabled` |
+| Dashboard dice 100% pero LED verde | Falta firmware nuevo con `FL`, o se usa caché/frontend viejo: limpiar caché y regrabar nodo+gateway |
+| Dashboard dice “Sin lectura” con LED rojo fijo | Revisar que `FL` no sea `-1` en MQTT; regrabar nodo |
+| N3 se conecta/desconecta | Whitelist de N3 en el portal del gateway y telemetría cada ~30 s; revisar `lora/gateway_01/N3/telemetry` |
 | Sensor no detectado | Serial debe mostrar `VL53L0X OK`; si dice “ID incorrecto”, el módulo no es L0X |

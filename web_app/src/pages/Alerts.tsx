@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, ShieldAlert, CheckCircle, Search, RefreshCcw, ExternalLink, Map, Check
 } from 'lucide-react';
-import { deviceService, Device } from '../services/deviceService';
-import { calculateFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
+import { deviceService, Device, isDeviceConnected } from '../services/deviceService';
+import { getFillPercentage } from '../utils/fillCalculator';
 import { resolveBatteryPercent } from '../utils/battery';
 import {
   Box, Paper, Typography, IconButton, InputAdornment, TextField, Chip, Button, CircularProgress,
@@ -69,7 +69,7 @@ const Alerts: React.FC = () => {
     const list: Incident[] = [];
 
     devices.forEach(dev => {
-      const isOnline = dev.status?.toLowerCase() === 'online';
+      const isOnline = isDeviceConnected(dev.status);
       const dt = telemetry[dev.device_id];
 
       // 1. Connectivity Alert (Offline)
@@ -104,35 +104,34 @@ const Alerts: React.FC = () => {
           });
         }
 
-        // 3. High Fill Level (>= 75%) o fuera de rango
-        const fillDistance = getValidFillDistance(dt);
-        if (fillDistance !== undefined) {
-          const fillPct = calculateFillPercentage(fillDistance);
-          if (fillPct === -1) {
-            list.push({
-              id: `INC-${dev.device_id}-RANGE`,
-              deviceId: dev.device_id,
-              sourceName: dev.name,
-              type: 'Sensor',
-              severity: 'warning',
-              condition: `Lectura fuera de rango (${fillDistance} cm) / Sensor no ubicado correctamente`,
-              timestamp: dt.timestamp || new Date().toISOString(),
-              lat: dev.latitude,
-              lng: dev.longitude
-            });
-          } else if (fillPct >= 75) {
-            list.push({
-              id: `INC-${dev.device_id}-FILL`,
-              deviceId: dev.device_id,
-              sourceName: dev.name,
-              type: 'Capacidad',
-              severity: fillPct >= 90 ? 'critical' : 'warning',
-              condition: `Contenedor al límite de capacidad (${fillPct}% lleno)`,
-              timestamp: dt.timestamp || new Date().toISOString(),
-              lat: dev.latitude,
-              lng: dev.longitude
-            });
-          }
+        // 3. Nivel de llenado: 100% = LED rojo del firmware; -1 = sin lectura.
+        const fillPct = getFillPercentage(dt);
+        if (fillPct < 0) {
+          list.push({
+            id: `INC-${dev.device_id}-RANGE`,
+            deviceId: dev.device_id,
+            sourceName: dev.name,
+            type: 'Sensor',
+            severity: 'warning',
+            condition: 'Sin lectura válida del sensor (LED rojo intermitente)',
+            timestamp: dt.timestamp || new Date().toISOString(),
+            lat: dev.latitude,
+            lng: dev.longitude
+          });
+        } else if (fillPct >= 75) {
+          list.push({
+            id: `INC-${dev.device_id}-FILL`,
+            deviceId: dev.device_id,
+            sourceName: dev.name,
+            type: 'Capacidad',
+            severity: fillPct >= 100 ? 'critical' : 'warning',
+            condition: fillPct >= 100
+              ? 'Contenedor lleno (100% — umbral de 10 cm)'
+              : `Contenedor al límite de capacidad (${fillPct}% lleno)`,
+            timestamp: dt.timestamp || new Date().toISOString(),
+            lat: dev.latitude,
+            lng: dev.longitude
+          });
         }
 
         // 4. Sensor Obstacle / Blockage

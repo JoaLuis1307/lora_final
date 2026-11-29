@@ -75,6 +75,7 @@ const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
       AQ:   'air_quality',
       U:    'ultrasonic_cm',
       TOF:  'tof_cm',
+      FL:   'fill_pct',
       IR:   'obstacle',
       B:    'altitude',
       S:    'satellites',

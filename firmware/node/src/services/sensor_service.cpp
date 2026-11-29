@@ -103,6 +103,10 @@ uint16_t sensor_level_distance_mm() {
   return tof_filtered_mm();
 }
 
+int16_t sensor_fill_percent() {
+  return sensor_fill_percent(sensor_level_distance_mm());
+}
+
 bool sensor_calibrate_tof_offset(uint16_t& raw_mm, int& offset_mm) {
   if (!sensor_enabled[SENSOR_TOF] || !sensor_healthy[SENSOR_TOF]) return false;
 

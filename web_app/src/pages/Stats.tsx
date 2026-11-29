@@ -11,9 +11,9 @@ import {
   Download, ArrowLeft, Minus, ChevronDown, ChevronUp, Zap, History, Cpu, Search, MapPin, Filter
   , Wifi, ShieldCheck, AlertTriangle, Timer
 } from 'lucide-react';
-import { deviceService, Device } from '../services/deviceService';
+import { deviceService, Device, isDeviceConnected } from '../services/deviceService';
 import { mapService, MapPoint } from '../services/mapService';
-import { calculateFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
+import { getFillPercentage } from '../utils/fillCalculator';
 import { resolveBatteryPercent } from '../utils/battery';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
@@ -33,9 +33,8 @@ const formatFull = (ts: string) => {
 };
 
 const calcFill = (e: any) => {
-  const d = getValidFillDistance(e);
-  if (d === undefined || d === null) return null;
-  return calculateFillPercentage(d);
+  const pct = getFillPercentage(e);
+  return pct < 0 ? null : pct;
 };
 
 const RANGES = [
@@ -60,7 +59,7 @@ const getMetrics = (isDark: boolean) => [
 
 const fillColor = (v: number | null) => {
   if (v === null || v < 0) return '#94a3b8';
-  if (v >= 90) return '#d93025'; // Google Red
+  if (v >= 100) return '#d93025'; // Mismo umbral del LED rojo
   if (v >= 75) return '#f59e0b'; // Google Orange
   if (v >= 30) return '#eab308'; // Yellow
   return '#188038'; // Google Green
@@ -122,7 +121,7 @@ function calculateReliability(devices: Device[], data: Record<string, any[]>) {
 
   const delivery = expected > 0 ? (received / expected) * 100 : null;
   const crcRate = crcReceived + crcErrors > 0 ? (crcReceived / (crcReceived + crcErrors)) * 100 : null;
-  const availability = devices.length ? (devices.filter(d => d.status?.toLowerCase() === 'online').length / devices.length) * 100 : 0;
+  const availability = devices.length ? (devices.filter(d => isDeviceConnected(d.status)).length / devices.length) * 100 : 0;
   const latestTimestamp = entries.map(e => new Date(e.timestamp).getTime()).filter(Number.isFinite).sort((a, b) => b - a)[0];
   const freshnessSeconds = latestTimestamp ? Math.max(0, (Date.now() - latestTimestamp) / 1000) : null;
   const freshness = freshnessSeconds === null ? 0 : Math.max(0, 100 - Math.min(100, freshnessSeconds / 9));
@@ -563,7 +562,7 @@ const Stats: React.FC = () => {
     let offline = 0;
 
     devices.forEach(dev => {
-      const isOnline = dev.status?.toLowerCase() === 'online';
+      const isOnline = isDeviceConnected(dev.status);
       if (!isOnline) {
         offline++;
       }
@@ -573,7 +572,7 @@ const Stats: React.FC = () => {
       const fillVal = calcFill(latestEntry);
 
       if (fillVal !== null && isOnline) {
-        if (fillVal >= 90) {
+        if (fillVal >= 100) {
           critical++;
         } else if (fillVal >= 75) {
           warning++;
@@ -598,13 +597,13 @@ const Stats: React.FC = () => {
       
       const point = dev.map_point_id ? pointMap.get(dev.map_point_id) : null;
       const locationLabel = point ? point.name : 'Ubicación sin asignar';
-      const isOnline = dev.status?.toLowerCase() === 'online';
+      const isOnline = isDeviceConnected(dev.status);
 
       let statusGroup: 'critical' | 'warning' | 'normal' | 'offline' = 'normal';
       if (!isOnline) {
         statusGroup = 'offline';
       } else if (fillVal !== null) {
-        if (fillVal >= 90) statusGroup = 'critical';
+        if (fillVal >= 100) statusGroup = 'critical';
         else if (fillVal >= 75) statusGroup = 'warning';
       }
 
@@ -776,7 +775,7 @@ const Stats: React.FC = () => {
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2.5 }}>
             {[
               { label: 'Total Contenedores', value: summary.total, color: 'text.primary', border: 'rgba(255,255,255,0.08)' },
-              { label: 'Críticos (>= 90%)', value: summary.critical, color: 'error.main', border: '#d93025' },
+              { label: 'Llenos (100%)', value: summary.critical, color: 'error.main', border: '#d93025' },
               { label: 'Advertencias (75%-90%)', value: summary.warning, color: 'warning.main', border: '#f59e0b' },
               { label: 'Sensores Inactivos', value: summary.offline, color: 'text.secondary', border: '#5f6368' }
             ].map((card, idx) => (

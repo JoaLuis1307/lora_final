@@ -17,14 +17,14 @@ import {
 import { deviceService, Device } from '../services/deviceService';
 import { mapService } from '../services/mapService';
 import { getWsUrl } from '../services/config';
-import { calculateFillPercentage, getValidFillDistance } from '../utils/fillCalculator';
+import { getFillPercentage } from '../utils/fillCalculator';
 import { resolveBatteryPercent } from '../utils/battery';
 
 const defaultBins: any[] = [];
 
 const getFillColor = (fill: number) => {
   if (fill < 0) return '#94a3b8'; // Grey/neutral for out of range
-  if (fill >= 90) return '#ea4335'; // Softer Google Red
+  if (fill >= 100) return '#ea4335'; // Mismo umbral del LED rojo
   if (fill >= 75) return '#f9ab00'; // Softer Google Amber
   return '#34a853'; // Google Green (safe state)
 };
@@ -241,10 +241,7 @@ const Bins: React.FC = () => {
     }
     
     if (dt) {
-      const fillDistance = getValidFillDistance(dt);
-      if (fillDistance !== undefined) {
-        fill = calculateFillPercentage(fillDistance);
-      }
+      fill = getFillPercentage(dt);
       aq = dt.air_quality ?? aq;
       ir = dt.obstacle === 1;
       battery = resolveBatteryPercent(dt, battery);
@@ -254,7 +251,8 @@ const Bins: React.FC = () => {
     }
     
     let status = 'optimal';
-    if (fill >= 90) status = 'critical';
+    if (fill < 0) status = 'warning';
+    else if (fill >= 100) status = 'critical';
     else if (fill >= 75) status = 'high';
     else if (fill >= 30) status = 'warning';
     
@@ -284,17 +282,15 @@ const Bins: React.FC = () => {
       let battery = d.battery_level ?? 80;
       
       if (dt) {
-        const fillDistance = getValidFillDistance(dt);
-        if (fillDistance !== undefined) {
-          fill = calculateFillPercentage(fillDistance);
-        }
+        fill = getFillPercentage(dt);
         aq = dt.air_quality ?? aq;
         ir = dt.obstacle === 1;
         battery = resolveBatteryPercent(dt, battery);
       }
       
       let status = 'optimal';
-      if (fill >= 90) status = 'critical';
+      if (fill < 0) status = 'warning';
+      else if (fill >= 100) status = 'critical';
       else if (fill >= 75) status = 'high';
       else if (fill >= 30) status = 'warning';
       
@@ -614,7 +610,7 @@ const Bins: React.FC = () => {
                           <TableCell>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
                               <Typography sx={{ fontWeight: 800, fontSize: bin.fill === -1 ? 11 : 12.5, fontFamily: 'monospace', color: getFillColor(bin.fill) }}>
-                                {bin.fill === -1 ? 'Fuera de Rango' : `${bin.fill}%`}
+                                {bin.fill === -1 ? 'Sin lectura' : `${bin.fill}%`}
                               </Typography>
                               <Box sx={{ width: 60, height: 5, bgcolor: 'action.hover', borderRadius: 10, overflow: 'hidden' }}>
                                 <Box sx={{ height: '100%', width: `${bin.fill === -1 ? 0 : bin.fill}%`, bgcolor: getFillColor(bin.fill) }} />
@@ -762,7 +758,7 @@ const Bins: React.FC = () => {
                             <Box>
                               <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mb: 0.75 }}>
                                 <Typography sx={{ fontWeight: 800, fontSize: bin.fill === -1 ? 16 : 24, color: getFillColor(bin.fill), lineHeight: 1 }}>
-                                  {bin.fill === -1 ? 'Fuera de Rango' : `${bin.fill}%`}
+                                  {bin.fill === -1 ? 'Sin lectura' : `${bin.fill}%`}
                                 </Typography>
                                 <Typography variant="caption" sx={{ fontWeight: 700, fontSize: 9.5, letterSpacing: '0.05em', textTransform: 'uppercase', opacity: 0.6, color: 'text.secondary' }}>
                                   Llenado

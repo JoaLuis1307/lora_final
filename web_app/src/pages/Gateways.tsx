@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { containerStagger, fadeSlideUp } from '../shared/animations';
-import { deviceService, Device } from '../services/deviceService';
+import { deviceService, Device, isDeviceConnected } from '../services/deviceService';
 import { mapService, MapPoint } from '../services/mapService';
 import { getWsUrl } from '../services/config';
 import { resolveBatteryPercent } from '../utils/battery';
@@ -152,8 +152,8 @@ const Gateways: React.FC = () => {
               if (d.device_id === parsed.device_id) {
                 const rssi = parsed.data.rssi;
                 return { 
-                  ...d, 
-                  status: 'online',
+                  ...d,
+                  // El backend publica el estado real (Warning/Offline); no forzar online.
                   battery_level: resolveBatteryPercent(parsed.data, d.battery_level ?? 100),
                   signal_strength: rssi !== undefined ? rssi : d.signal_strength,
                   last_seen: new Date().toISOString()
@@ -304,7 +304,7 @@ const Gateways: React.FC = () => {
         {/* Stats Row */}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: '1fr 1fr 1fr 1fr' }, gap: 2.5 }}>
           <StatCard label="Total Gateways" value={devices.filter(d => d.type?.toLowerCase() === 'gateway').length} icon={<Router size={20} />} color="primary" />
-          <StatCard label="Online" value={devices.filter(d => d.type?.toLowerCase() === 'gateway' && d.status?.toLowerCase() === 'online').length} icon={<Signal size={20} />} color="success" />
+          <StatCard label="Online" value={devices.filter(d => d.type?.toLowerCase() === 'gateway' && isDeviceConnected(d.status)).length} icon={<Signal size={20} />} color="success" />
           <StatCard label="Offline" value={devices.filter(d => d.type?.toLowerCase() === 'gateway' && d.status?.toLowerCase() === 'offline').length} icon={<Cpu size={20} />} color="warning" />
           <StatCard label="Alerts" value={devices.filter(d => d.type?.toLowerCase() === 'gateway' && d.status?.toLowerCase() === 'warning').length} icon={<HardDrive size={20} />} color="error" />
         </Box>
@@ -441,7 +441,7 @@ const Gateways: React.FC = () => {
               </Box>
             ) : (
               registered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((device, i) => {
-                const isOnline = device.status?.toLowerCase() === 'online';
+                const isOnline = isDeviceConnected(device.status);
                 const isOffline = device.status?.toLowerCase() === 'offline';
                 const isWarning = device.status?.toLowerCase() === 'warning';
                 const linkedPoint = mapPoints.find(p => p.id === device.map_point_id);
@@ -592,7 +592,7 @@ const Gateways: React.FC = () => {
                            </Typography>
                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
                              {connectedNodes.map(node => {
-                               const isNodeOnline = node.status?.toLowerCase() === 'online';
+                               const isNodeOnline = isDeviceConnected(node.status);
                                return (
                                  <Chip
                                    key={node.device_id}

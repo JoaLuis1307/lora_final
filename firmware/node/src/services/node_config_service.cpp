@@ -120,6 +120,7 @@ static void handle_sensors() {
   json += ",\"ultrasonic_cm\":" + String(sd.distance_cm, 1);
   json += ",\"ir_obstacle\":" + String(sd.obstacle ? "true" : "false");
   json += ",\"tof_cm\":" + String(sd.tof_mm / 10.0, 1);
+  json += ",\"fill_pct\":" + String((int)sensor_fill_percent(sd.tof_mm));
   json += ",\"tof_enabled\":" + String(sensor_enabled[SENSOR_TOF] ? "true" : "false");
   json += ",\"tof_raw_mm\":" + String(sensor_enabled[SENSOR_TOF] ? tof_last_raw_mm() : 0);
   json += ",\"tof_offset_mm\":" + String(cfg_tof_offset_mm);

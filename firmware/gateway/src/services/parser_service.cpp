@@ -72,6 +72,7 @@ String parser_compact_to_json(const String& payload) {
     else if (key == "AQ")   json_key = "air_quality";
     else if (key == "U")    json_key = "ultrasonic_cm";
     else if (key == "TOF")  json_key = "tof_cm";
+    else if (key == "FL")   json_key = "fill_pct";
     else if (key == "IR")   json_key = "obstacle";
     else if (key == "B")    json_key = "altitude";
     else if (key == "S")    json_key = "satellites";

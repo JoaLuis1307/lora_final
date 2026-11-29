@@ -86,6 +86,8 @@
 #define NIVEL_ALTURA_MM       1000
 #define NIVEL_LLENO_MM         100
 #define FULL_THRESHOLD_MM      100  // 10 cm: umbral unico
+static_assert(FULL_THRESHOLD_MM == NIVEL_LLENO_MM,
+  "El umbral del LED debe coincidir con la distancia 'llena' del contenedor");
 
 // Un timeout aislado no cambia el LED; solo se declara "sin lectura" si falla
 // de forma persistente.

@@ -51,6 +51,8 @@ int main() {
   assert(parser_get_payload("N1|event|{\"text\":\"a|b\"}") == "{\"text\":\"a|b\"}");
   assert(parser_compact_to_json("P1,BATnan").length() == 0);
   assert(parser_compact_to_json("P1,U10bad").length() == 0);
+  assert(parser_compact_to_json("P1,FL100").indexOf("\"fill_pct\":100") >= 0);
+  assert(parser_compact_to_json("P1,FL-1").indexOf("\"fill_pct\":-1") >= 0);
 
   String body="N1,P1,TS123456,SF7,BD125000,CR5,TXP17,AQ123,U45,TOF45,IR0,LA-16.398800,LO-71.536800,B2335,S12,BAT3.72,BATP85,BI120.5,BW448,BR1360,BE240.0,BT680,BEC892.8,BET5952,BL0,BK0";
   receive(packet(body));
