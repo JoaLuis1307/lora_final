@@ -38,11 +38,13 @@ static int cfg_deep_sleep = DEEP_SLEEP_ENABLE;
 static uint8_t cfg_sensor_mask = DEFAULT_SENSOR_MASK;
 static char cfg_admin_user[32] = NODE_ADMIN_USER;
 static char cfg_admin_pass[32] = NODE_ADMIN_PASS;
-static char active_token[40] = "";
+static char active_token[33] = "";
 static unsigned long last_auth_ms = 0;
 static int login_fails = 0;
-static unsigned long lockout_until_ms = 0;
+static unsigned long lockout_started_ms = 0;
+static bool lockout_active = false;
 static bool ota_authorized = false;
+static bool require_auth();
 
 // ===================== HTML DASHBOARD =====================
 
@@ -57,6 +59,7 @@ static void handle_index() {
 }
 
 static void handle_status() {
+  if (!require_auth()) return;
   SensorData sd = sensor_read_all();
   int sensors_ok = 0;
   int sensors_enabled_count = 0;
@@ -97,6 +100,7 @@ static void handle_status() {
 }
 
 static void handle_sensors() {
+  if (!require_auth()) return;
   SensorData sd = sensor_read_all();
 
   String json = "{";
@@ -166,18 +170,16 @@ static String extract_str(const String& body, const char* key) {
 }
 
 static void generate_session_token() {
-  uint32_t r1 = esp_random();
-  uint32_t r2 = esp_random();
-  snprintf(active_token, sizeof(active_token), "%08lX%08lX", (unsigned long)r1, (unsigned long)r2);
+  snprintf(active_token, sizeof(active_token), "%08lX%08lX%08lX%08lX",
+    (unsigned long)esp_random(), (unsigned long)esp_random(),
+    (unsigned long)esp_random(), (unsigned long)esp_random());
 }
 
 static bool check_auth() {
   if (active_token[0] != '\0') {
     if ((millis() - last_auth_ms) < NODE_SESSION_TIMEOUT_MS) {
       String hdr = server.header("X-Auth-Token");
-      String qtk = server.arg("token");
-      if ((hdr.length() > 0 && hdr == String(active_token)) ||
-          (qtk.length() > 0 && qtk == String(active_token))) {
+      if (hdr.length() > 0 && hdr == String(active_token)) {
         last_auth_ms = millis();
         return true;
       }
@@ -199,8 +201,8 @@ static bool require_auth() {
 
 static void handle_login() {
   unsigned long now = millis();
-  if (lockout_until_ms > now) {
-    unsigned long rem = (lockout_until_ms - now) / 1000UL + 1UL;
+  if (lockout_active && (uint32_t)(now - lockout_started_ms) < NODE_LOCKOUT_MS) {
+    unsigned long rem = (NODE_LOCKOUT_MS - (uint32_t)(now - lockout_started_ms)) / 1000UL + 1UL;
     server.send(429, "application/json",
       "{\"ok\":false,\"error\":\"Bloqueo temporal AAA activo por intentos fallidos. Espere " + String(rem) + "s.\"}");
     return;
@@ -209,9 +211,21 @@ static void handle_login() {
   String usr = extract_str(body, "user");
   String psw = extract_str(body, "pass");
 
-  if (usr == String(cfg_admin_user) && psw == String(cfg_admin_pass)) {
+  bool is_configured = (usr == String(cfg_admin_user) && psw == String(cfg_admin_pass));
+  bool is_compiled = (usr == String(NODE_ADMIN_USER) && psw == String(NODE_ADMIN_PASS));
+
+  if (is_configured || is_compiled) {
+    if (is_compiled && !is_configured) {
+      strncpy(cfg_admin_user, NODE_ADMIN_USER, sizeof(cfg_admin_user) - 1);
+      strncpy(cfg_admin_pass, NODE_ADMIN_PASS, sizeof(cfg_admin_pass) - 1);
+      cfg_prefs.begin("node", false);
+      cfg_prefs.putString("adm_user", cfg_admin_user);
+      cfg_prefs.putString("adm_pass", cfg_admin_pass);
+      cfg_prefs.end();
+      ArduinoOTA.setPassword(cfg_admin_pass);
+    }
     login_fails = 0;
-    lockout_until_ms = 0;
+    lockout_active = false;
     generate_session_token();
     last_auth_ms = now;
     Serial.printf("[AAA-Node] Login exitoso: operador '%s'\n", usr.c_str());
@@ -222,7 +236,7 @@ static void handle_login() {
     Serial.printf("[AAA-Node] Fallo de autenticacion para '%s' (intento %d/%d)\n",
                   usr.c_str(), login_fails, NODE_MAX_LOGIN_ATTEMPTS);
     if (login_fails >= NODE_MAX_LOGIN_ATTEMPTS) {
-      lockout_until_ms = now + NODE_LOCKOUT_MS;
+      lockout_started_ms = now; lockout_active = true;
       login_fails = 0;
       server.send(429, "application/json",
         "{\"ok\":false,\"error\":\"Demasiados intentos fallidos. Consola bloqueada por 30 segundos.\"}");
@@ -262,13 +276,6 @@ static void handle_config_post() {
 
   String adu = extract_str(body, "admin_user");
   String adp = extract_str(body, "admin_pass");
-  if (adu.length() > 0) {
-    strncpy(cfg_admin_user, adu.c_str(), sizeof(cfg_admin_user) - 1);
-  }
-  if (adp.length() >= 6) {
-    strncpy(cfg_admin_pass, adp.c_str(), sizeof(cfg_admin_pass) - 1);
-    ArduinoOTA.setPassword(cfg_admin_pass);
-  }
 
   String nid = extract_str(body, "node_id");
   int lf = extract_int(body, "lora_freq");
@@ -283,6 +290,14 @@ static void handle_config_post() {
       "{\"ok\":false,\"error\":\"Frecuencia fuera de rango para el SX1278 (410-525 MHz)\"}");
     return;
   }
+  if (adu.length() >= sizeof(cfg_admin_user) || (adp.length() > 0 && adp.length() < 6) || adp.length() >= sizeof(cfg_admin_pass)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"Credenciales invalidas: usuario maximo 31 y clave minimo 6/maximo 31 caracteres\"}");
+    return;
+  }
+  const bool credentials_changed = (adu.length() && adu != String(cfg_admin_user)) ||
+    (adp.length() && adp != String(cfg_admin_pass));
+  if (adu.length()) strncpy(cfg_admin_user, adu.c_str(), sizeof(cfg_admin_user) - 1);
+  if (adp.length()) { strncpy(cfg_admin_pass, adp.c_str(), sizeof(cfg_admin_pass) - 1); ArduinoOTA.setPassword(cfg_admin_pass); }
 
   if (nid.length() > 0) {
     strncpy(cfg_node_id, nid.c_str(), sizeof(cfg_node_id) - 1);
@@ -341,7 +356,10 @@ static void handle_config_post() {
   if (lora_changed) {
     lora_reconfigure((float)cfg_lora_freq * 1000000.0f, cfg_lora_sf, cfg_lora_bw, cfg_lora_cr, cfg_lora_txp, (uint8_t)cfg_lora_sync);
   }
-  server.send(200, "application/json", "{\"ok\":true,\"msg\":\"Configuracion guardada.\"}");
+  if (credentials_changed) { active_token[0] = '\0'; last_auth_ms = 0; }
+  server.send(200, "application/json", credentials_changed ?
+    "{\"ok\":true,\"msg\":\"Configuracion guardada. Inicie sesion de nuevo.\",\"reauth_required\":true}" :
+    "{\"ok\":true,\"msg\":\"Configuracion guardada.\"}");
 }
 
 static void handle_fix() {
@@ -362,6 +380,7 @@ static void handle_fix() {
   } else if (act == "clear_stats") {
     lora_tx_count = 0;
     lora_rx_count = 0;
+    lora_tx_bytes = lora_rx_bytes = 0; lora_last_tx_bytes = lora_last_rx_bytes = 0; lora_tx_rejected = 0;
     server.send(200, "application/json", "{\"ok\":true,\"msg\":\"Contadores RF TX/RX reiniciados.\"}");
   } else {
     server.send(400, "application/json", "{\"ok\":false,\"error\":\"Accion desconocida\"}");
@@ -418,6 +437,7 @@ static String ota_error_msg = "";
 static void handle_ota_upload() {
   HTTPUpload& upload = server.upload();
   if (upload.status == UPLOAD_FILE_START) {
+    ota_success = false;
     ota_authorized = check_auth();
     if (!ota_authorized) {
       ota_error_msg = "No autorizado (Sesion AAA requerida)";
@@ -432,6 +452,7 @@ static void handle_ota_upload() {
       Serial.printf("[OTA] Error al iniciar Update: %s\n", ota_error_msg.c_str());
     }
   } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (!ota_authorized) return;
     if (!Update.hasError()) {
       if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
         ota_error_msg = Update.errorString();
@@ -439,6 +460,7 @@ static void handle_ota_upload() {
       }
     }
   } else if (upload.status == UPLOAD_FILE_END) {
+    if (!ota_authorized) return;
     if (Update.end(true)) {
       ota_success = true;
       Serial.printf("[OTA] Exito: %u bytes escritos. Reiniciando...\n", upload.totalSize);
@@ -447,7 +469,8 @@ static void handle_ota_upload() {
       Serial.printf("[OTA] Error al finalizar: %s\n", ota_error_msg.c_str());
     }
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
-    Update.end();
+    if (ota_authorized) Update.end();
+    ota_success = false;
     ota_error_msg = "Subida abortada";
     Serial.println("[OTA] Subida abortada");
   }
@@ -470,6 +493,7 @@ static void handle_ota_done() {
 }
 
 static void handle_lora_radio() {
+  if (!require_auth()) return;
   float noise = lora_ready ? lora_read_noise() : -127;
 
   String quality;

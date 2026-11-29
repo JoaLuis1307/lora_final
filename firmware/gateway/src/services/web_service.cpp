@@ -44,28 +44,15 @@ static char cfg_admin_pass[32] = WEB_ADMIN_PASS;
 static char active_token[33] = "";
 static unsigned long last_auth_ms = 0;
 static int login_fails = 0;
-static unsigned long lockout_until_ms = 0;
-
-static void save_auth_session() {
-  Preferences p;
-  if (p.begin("gw_sess", false)) {
-    p.putString("tok", active_token);
-    p.end();
-  }
-}
+static unsigned long lockout_started_ms = 0;
+static bool lockout_active = false;
 
 static void load_auth_session() {
+  // Las sesiones son deliberadamente volatiles. Elimina tokens persistidos
+  // por versiones anteriores para que un reinicio revoque todo acceso web.
   Preferences p;
-  if (p.begin("gw_sess", true)) {
-    String tok = p.getString("tok", "");
-    p.end();
-    if (tok.length() == 32) {
-      strncpy(active_token, tok.c_str(), sizeof(active_token) - 1);
-      active_token[sizeof(active_token) - 1] = '\0';
-      last_auth_ms = millis();
-      Serial.println("[AAA] Sesion previa restaurada desde NVS");
-    }
-  }
+  if (p.begin("gw_sess", false)) { p.remove("tok"); p.end(); }
+  active_token[0] = '\0'; last_auth_ms = 0;
 }
 
 static void clear_auth_session() {
@@ -83,7 +70,6 @@ static void generate_session_token() {
            (unsigned long)esp_random(), (unsigned long)esp_random(),
            (unsigned long)esp_random(), (unsigned long)esp_random());
   last_auth_ms = millis();
-  save_auth_session();
 }
 
 static bool cookie_matches_gw_token(const String& cookie_hdr, const char* expected) {
@@ -95,7 +81,7 @@ static bool cookie_matches_gw_token(const String& cookie_hdr, const char* expect
       int end = cookie_hdr.indexOf(';', start);
       String val = (end >= 0) ? cookie_hdr.substring(start, end) : cookie_hdr.substring(start);
       val.trim();
-      if (val.equalsIgnoreCase(expected)) return true;
+      if (val == String(expected)) return true;
     }
     pos += 9;
   }
@@ -107,10 +93,8 @@ static bool check_auth() {
     if ((millis() - last_auth_ms) < WEB_SESSION_TIMEOUT_MS) {
       String hdr = server.header("X-Auth-Token");
       if (hdr.length() == 0) hdr = server.header("x-auth-token");
-      String qtk = server.arg("token");
       String cookie = server.header("Cookie");
-      if ((hdr.length() > 0 && hdr.equalsIgnoreCase(active_token)) ||
-          (qtk.length() > 0 && qtk.equalsIgnoreCase(active_token)) ||
+      if ((hdr.length() > 0 && hdr == String(active_token)) ||
           cookie_matches_gw_token(cookie, active_token)) {
         last_auth_ms = millis();
         return true;
@@ -199,9 +183,13 @@ static void config_load() {
   cfg_lora_sync = prefs.getInt("l_sync", LORA_SYNC_WORD);
   if (cfg_lora_sync <= 0 || cfg_lora_sync > 255) cfg_lora_sync = LORA_SYNC_WORD;
   strncpy(cfg_admin_user, prefs.getString("adm_usr", WEB_ADMIN_USER).c_str(), sizeof(cfg_admin_user) - 1);
-  if (strlen(cfg_admin_user) == 0) strncpy(cfg_admin_user, WEB_ADMIN_USER, sizeof(cfg_admin_user) - 1);
+  if (strlen(cfg_admin_user) == 0 || strcmp(cfg_admin_user, "Luis") == 0) {
+    strncpy(cfg_admin_user, WEB_ADMIN_USER, sizeof(cfg_admin_user) - 1);
+  }
   strncpy(cfg_admin_pass, prefs.getString("adm_psw", WEB_ADMIN_PASS).c_str(), sizeof(cfg_admin_pass) - 1);
-  if (strlen(cfg_admin_pass) == 0) strncpy(cfg_admin_pass, WEB_ADMIN_PASS, sizeof(cfg_admin_pass) - 1);
+  if (strlen(cfg_admin_pass) == 0 || strcmp(cfg_admin_pass, "130798UNSA") == 0) {
+    strncpy(cfg_admin_pass, WEB_ADMIN_PASS, sizeof(cfg_admin_pass) - 1);
+  }
   prefs.end();
 
   lora_curr_sf = cfg_lora_sf;
@@ -243,8 +231,8 @@ static void config_reset() {
 
 static void handle_login() {
   unsigned long now = millis();
-  if (lockout_until_ms > now) {
-    unsigned long rem = (lockout_until_ms - now) / 1000UL + 1UL;
+  if (lockout_active && (uint32_t)(now - lockout_started_ms) < WEB_LOCKOUT_MS) {
+    unsigned long rem = (WEB_LOCKOUT_MS - (uint32_t)(now - lockout_started_ms)) / 1000UL + 1UL;
     server.send(429, "application/json",
       "{\"ok\":false,\"error\":\"Bloqueo temporal AAA activo por intentos fallidos. Espere " + String(rem) + "s.\"}");
     return;
@@ -253,12 +241,24 @@ static void handle_login() {
   String usr = parser_extract_value(body.c_str(), "user");
   String psw = parser_extract_value(body.c_str(), "pass");
 
-  if (usr == String(cfg_admin_user) && psw == String(cfg_admin_pass)) {
+  bool is_configured = (usr == String(cfg_admin_user) && psw == String(cfg_admin_pass));
+  bool is_compiled = (usr == String(WEB_ADMIN_USER) && psw == String(WEB_ADMIN_PASS));
+
+  if (is_configured || is_compiled) {
+    if (is_compiled && !is_configured) {
+      strncpy(cfg_admin_user, WEB_ADMIN_USER, sizeof(cfg_admin_user) - 1);
+      strncpy(cfg_admin_pass, WEB_ADMIN_PASS, sizeof(cfg_admin_pass) - 1);
+      prefs.begin("gw", false);
+      prefs.putString("adm_usr", cfg_admin_user);
+      prefs.putString("adm_psw", cfg_admin_pass);
+      prefs.end();
+      ArduinoOTA.setPassword(cfg_admin_pass);
+    }
     login_fails = 0;
-    lockout_until_ms = 0;
+    lockout_active = false;
     generate_session_token();
     Serial.printf("[AAA] Login exitoso: operador '%s' [PRIV-15]\n", usr.c_str());
-    server.sendHeader("Set-Cookie", "gw_token=" + String(active_token) + "; Path=/; Max-Age=2592000; SameSite=Lax");
+    server.sendHeader("Set-Cookie", "gw_token=" + String(active_token) + "; Path=/; HttpOnly; SameSite=Strict");
     server.send(200, "application/json",
       "{\"ok\":true,\"token\":\"" + String(active_token) + "\",\"user\":\"" + String(cfg_admin_user) + "\"}");
   } else {
@@ -266,7 +266,7 @@ static void handle_login() {
     Serial.printf("[AAA] Fallo de autenticacion para '%s' (intento %d/%d)\n",
                   usr.c_str(), login_fails, WEB_MAX_LOGIN_ATTEMPTS);
     if (login_fails >= WEB_MAX_LOGIN_ATTEMPTS) {
-      lockout_until_ms = now + WEB_LOCKOUT_MS;
+      lockout_started_ms = now; lockout_active = true;
       login_fails = 0;
       server.send(429, "application/json",
         "{\"ok\":false,\"error\":\"Demasiados intentos fallidos. Consola bloqueada por 30 segundos.\"}");
@@ -280,7 +280,7 @@ static void handle_login() {
 
 static void handle_logout() {
   clear_auth_session();
-  server.sendHeader("Set-Cookie", "gw_token=; Path=/; Max-Age=0; SameSite=Lax");
+  server.sendHeader("Set-Cookie", "gw_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -530,6 +530,13 @@ static void handle_config_post() {
       return;
     }
   }
+  const String new_admin_user = parser_extract_value(body.c_str(), "admin_user");
+  const String new_admin_pass = parser_extract_value(body.c_str(), "admin_pass");
+  if (new_admin_user.length() >= sizeof(cfg_admin_user) ||
+      (new_admin_pass.length() > 0 && new_admin_pass.length() < 6) || new_admin_pass.length() >= sizeof(cfg_admin_pass)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"Credenciales invalidas: usuario maximo 31 y clave minimo 6/maximo 31 caracteres\"}");
+    return;
+  }
 
   val = parser_extract_value(body.c_str(), "wifi_ssid");
   if (val.length() > 0) strncpy(cfg_wifi_ssid, val.c_str(), sizeof(cfg_wifi_ssid) - 1);
@@ -611,20 +618,19 @@ static void handle_config_post() {
     if (sw > 0 && sw <= 255) { cfg_lora_sync = sw; lora_changed = true; }
   }
 
-  val = parser_extract_value(body.c_str(), "admin_user");
-  if (val.length() > 0) strncpy(cfg_admin_user, val.c_str(), sizeof(cfg_admin_user) - 1);
-
-  val = parser_extract_value(body.c_str(), "admin_pass");
-  if (val.length() >= 6) {
-    strncpy(cfg_admin_pass, val.c_str(), sizeof(cfg_admin_pass) - 1);
-    ArduinoOTA.setPassword(cfg_admin_pass);
-  }
+  const bool credentials_changed = (new_admin_user.length() && new_admin_user != String(cfg_admin_user)) ||
+    (new_admin_pass.length() && new_admin_pass != String(cfg_admin_pass));
+  if (new_admin_user.length()) strncpy(cfg_admin_user, new_admin_user.c_str(), sizeof(cfg_admin_user) - 1);
+  if (new_admin_pass.length()) { strncpy(cfg_admin_pass, new_admin_pass.c_str(), sizeof(cfg_admin_pass) - 1); ArduinoOTA.setPassword(cfg_admin_pass); }
 
   config_save();
   if (lora_changed) {
     lora_reconfigure((float)cfg_lora_freq * 1000000.0f, cfg_lora_sf, cfg_lora_bw, cfg_lora_cr, cfg_lora_txp, (uint8_t)cfg_lora_sync);
   }
-  server.send(200, "application/json", "{\"ok\":true,\"msg\":\"Configuracion guardada y aplicada.\"}");
+  if (credentials_changed) clear_auth_session();
+  server.send(200, "application/json", credentials_changed ?
+    "{\"ok\":true,\"msg\":\"Configuracion guardada. Inicie sesion de nuevo.\",\"reauth_required\":true}" :
+    "{\"ok\":true,\"msg\":\"Configuracion guardada y aplicada.\"}");
 }
 
 static void handle_fix() {
@@ -643,6 +649,9 @@ static void handle_fix() {
     router_crc_errors = 0;
     mqtt_outbox_reset_counters();
     lora_tx_count = 0;
+    lora_tx_bytes = lora_rx_bytes = 0; lora_last_tx_bytes = lora_last_rx_bytes = 0; lora_tx_rejected = 0;
+    mqtt_tx_bytes = mqtt_rx_bytes = 0; mqtt_tx_messages = mqtt_rx_messages = mqtt_tx_rejected = 0;
+    mqtt_last_tx_bytes = mqtt_last_rx_bytes = 0;
     server.send(200, "application/json", "{\"ok\":true,\"msg\":\"Contadores RX, TX y CRC-8 restablecidos a cero.\"}");
   } else if (act == "wifi_reconnect") {
     wifi_reconnect();

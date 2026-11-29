@@ -38,7 +38,8 @@ void handle_command(const String& payload) {
   uint32_t value = 0;
   if (cmd == "interval") {
     if (!doc["value"].is<uint32_t>()) { send_ack(9, cid); return; }
-    value = constrain(doc["value"].as<uint32_t>(), eco::kMinIntervalMs, eco::kMaxIntervalMs);
+    value = doc["value"].as<uint32_t>();
+    if (value < eco::kMinIntervalMs || value > eco::kMaxIntervalMs) { send_ack(9, cid); return; }
   }
   if (cid) {
     for (const auto& result : recent) {

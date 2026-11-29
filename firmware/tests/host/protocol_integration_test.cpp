@@ -50,7 +50,7 @@ static String state_for(uint32_t cid) {
 int main() {
   Preferences::reset(); node_store_init(); router_init(); report_init(); command_init();
   assert(node_whitelist_add("N1"));
-  assert(report_send()); gateway_receive(telemetry);
+  assert(report_send()); assert(telemetry.length() <= 220); gateway_receive(telemetry);
   assert(node_store_find("N1")->protocol_version==2 && node_store_find("N1")->session!=0);
   assert(std::string(node_store_find("N1")->device_uid)=="020000FFFE000001");
   uint32_t cid=0;

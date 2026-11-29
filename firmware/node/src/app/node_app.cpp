@@ -433,7 +433,7 @@ void app_loop() {
       current_mode = MODE_NORMAL;
       break;
   }
-  if (sleep_armed && !node_config_get_deep_sleep()) sleep_armed = false;
+  if (sleep_armed && (current_mode != MODE_NORMAL || !node_config_get_deep_sleep())) sleep_armed = false;
   if (sleep_armed && millis() - sleep_since >= NODE_COMMAND_LISTEN_MS &&
       digitalRead(WAKEUP_GPIO) == HIGH && !command_reboot_pending()) {
     enter_deep_sleep();

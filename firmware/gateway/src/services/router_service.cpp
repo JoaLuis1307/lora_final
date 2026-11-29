@@ -114,7 +114,8 @@ void router_loop() {
       if (ack_data == "1") ack["value"] = value;
       String ack_json; serializeJson(ack, ack_json);
       if (allowed) router_handle_ack(node_id, ack_json);
-      node_store_touch(node_id.c_str(), lora_last_rssi, lora_last_snr);
+      // Un ACK no correlacionado no puede mantener artificialmente vivo al nodo.
+      if (matched) node_store_touch(node_id.c_str(), lora_last_rssi, lora_last_snr);
       display_update_signal(node_id.c_str(), lora_last_rssi, lora_last_snr, router_packets, router_crc_errors);
       return;
     }

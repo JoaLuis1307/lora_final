@@ -9,6 +9,7 @@
 #include "../../node/src/services/sensor_service.h"
 #include "../../node/src/services/command_service.h"
 #include "../../node/src/drivers/button_driver.h"
+#include <EcoLoRaProtocol.h>
 
 int lora_curr_sf=9, lora_curr_cr=6, lora_curr_txp=14;
 long lora_curr_bw=250000;
@@ -33,6 +34,7 @@ bool lora_send_with_retries(const uint8_t* msg, size_t len, int) {
 int lora_available() { return incoming.length(); }
 String lora_read_string() { String raw=incoming; incoming=""; return raw; }
 static void command(const char* raw) { incoming=raw; command_check(); }
+static void command_crc(String raw) { assert(eco::append_crc(raw)); incoming=raw; command_check(); }
 static void tick(bool down, unsigned long dt) {
   test_button=down ? LOW : HIGH; test_ms+=dt;
   node_button_check();
@@ -73,17 +75,21 @@ int main() {
   assert(!report_send() && transmissions==count);
   channel_free=true;
   command_init();
-  command("N1|command|{\"cmd\" : \"interval\", \"value\" : 9000}");
+  command_crc("N1|command|{\"cmd\" : \"interval\", \"value\" : 9000}");
   assert(command_get_interval()==9000 && sent.startsWith("N1,ACK1,9000,"));
   interval=12000; // Cambio web visible sin reinicio ni una segunda copia del intervalo.
   assert(command_get_interval()==12000);
-  command("N1|command|{\"cmd\":\"ping\",\"note\":\"reboot\"}");
+  command_crc("N1|command|{\"cmd\":\"ping\",\"note\":\"reboot\"}");
   assert(sent.startsWith("N1,ACK0,") && ESP.restarts==0);
   count=transmissions;
   command("N1|command");
   command("N2|command|{\"cmd\":\"reboot\"}");
   assert(transmissions==count);
-  command("N1|command|{\"cmd\":\"interval\",\"value\":1.5}");
+  command_crc("N1|command|{\"cmd\":\"interval\",\"value\":1.5}");
+  assert(command_get_interval()==12000 && sent.startsWith("N1,ACK9,"));
+  command_crc("N1|command|{\"cmd\":\"interval\",\"value\":4999}");
+  assert(command_get_interval()==12000 && sent.startsWith("N1,ACK9,"));
+  command_crc("N1|command|{\"cmd\":\"interval\",\"value\":3600001}");
   assert(command_get_interval()==12000 && sent.startsWith("N1,ACK9,"));
 
   node_button_init();

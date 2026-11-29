@@ -275,7 +275,7 @@ canvas.rt-chart{width:100%;height:190px;display:block;background:#ffffff}
 <div class="sep"></div>
 <span class="status-badge on" id="badge"><i class="live-pulse"></i>En linea</span>
 <div class="sep"></div>
-<div class="top-kv"><span>Operador</span><b id="top_user">Luis</b></div>
+<div class="top-kv"><span>Operador</span><b id="top_user">admin</b></div>
 <button class="btn-logout" onclick="doLogout()">Cerrar sesion</button>
 </div>
 </div>
@@ -818,8 +818,8 @@ Mantenimiento y OTA</a>
 
 <div class="card"><div class="card-head">Seguridad AAA de Consola Web (Credenciales de Operador)</div><div class="card-body">
 <div class="row2">
-<div class="fg"><label>Usuario Administrador (PRIV-15)</label><input id="cadu" placeholder="Luis" maxlength="30"><div class="help">Usuario requerido para acceso HTTP y API REST</div></div>
-<div class="fg"><label>Nueva Contrasena AAA</label><input id="cadp" type="password" placeholder="Dejar vacio para conservar actual (130798UNSA)"><div class="help">Protege la consola web y la actualizacion inalambrica OTA</div></div>
+<div class="fg"><label>Usuario Administrador (PRIV-15)</label><input id="cadu" placeholder="admin" maxlength="30"><div class="help">Usuario requerido para acceso HTTP y API REST</div></div>
+<div class="fg"><label>Nueva Contrasena AAA</label><input id="cadp" type="password" placeholder="Dejar vacio para conservar actual"><div class="help">Protege la consola web y la actualizacion inalambrica OTA</div></div>
 </div>
 <div class="actions"><button class="btn btn-primary" onclick="saveAdmin()">Actualizar Credenciales AAA</button></div>
 </div></div>
@@ -936,17 +936,13 @@ window.addEventListener('keydown', function(e){
 });
 
 var authToken=localStorage.getItem('gw_token')||sessionStorage.getItem('gw_token')||'';
-var authUser=localStorage.getItem('gw_user')||sessionStorage.getItem('gw_user')||'Luis';
+var authUser=localStorage.getItem('gw_user')||sessionStorage.getItem('gw_user')||'admin';
 if($('loginUser')&&authUser)$('loginUser').value=authUser;
 var _fetch=window.fetch.bind(window);
 window.fetch=function(url,opts){
 opts=opts||{};
 opts.headers=opts.headers||{};
-if(authToken){
-opts.headers['X-Auth-Token']=authToken;
-var sep=url.indexOf('?')>=0?'&':'?';
-url=url+sep+'token='+encodeURIComponent(authToken);
-}
+if(authToken)opts.headers['X-Auth-Token']=authToken;
 return _fetch(url,opts).then(function(r){
 if(r.status===401&&String(url).indexOf('/api/login')<0){
 authToken='';localStorage.removeItem('gw_token');sessionStorage.removeItem('gw_token');
@@ -1884,7 +1880,7 @@ h+='</td></tr>';
 });t.innerHTML=h;
 }
 async function poll(){if(!authToken)return;try{var r=await fetch('/api/status');if(r.ok)upd(await r.json());var r2=await fetch('/api/nodes');if(r2.ok)updn(await r2.json());var r3=await fetch('/api/commands');if(r3.ok)updateCommands(await r3.json())}catch(e){}}
-async function loadCfg(){if(!authToken)return;try{var r=await fetch('/api/config');if(r.ok){var c=await r.json();$('cws').value=c.wifi_ssid||'';if($('caps'))$('caps').value=c.ap_ssid||'IoT-Gateway';if($('capc'))$('capc').value=c.ap_ch||1;if($('capm'))$('capm').value=c.ap_max||4;$('cms').value=c.mqtt_server||'';$('cmp').value=c.mqtt_port||1883;$('cmu').value=c.mqtt_user||'';$('cmg').value=c.gateway_id||'';$('clf').value=c.lora_freq||433;if($('clsf'))$('clsf').value=c.lora_sf||7;if($('clbw'))$('clbw').value=c.lora_bw||125;if($('clcr'))$('clcr').value=c.lora_cr||5;if($('cltxp'))$('cltxp').value=c.lora_txp||17;if($('clsync'))$('clsync').value=c.lora_sync||18;if($('cadu'))$('cadu').value=c.admin_user||'Luis';calcRf()}}catch(e){}}
+async function loadCfg(){if(!authToken)return;try{var r=await fetch('/api/config');if(r.ok){var c=await r.json();$('cws').value=c.wifi_ssid||'';if($('caps'))$('caps').value=c.ap_ssid||'IoT-Gateway';if($('capc'))$('capc').value=c.ap_ch||1;if($('capm'))$('capm').value=c.ap_max||4;$('cms').value=c.mqtt_server||'';$('cmp').value=c.mqtt_port||1883;$('cmu').value=c.mqtt_user||'';$('cmg').value=c.gateway_id||'';$('clf').value=c.lora_freq||433;if($('clsf'))$('clsf').value=c.lora_sf||7;if($('clbw'))$('clbw').value=c.lora_bw||125;if($('clcr'))$('clcr').value=c.lora_cr||5;if($('cltxp'))$('cltxp').value=c.lora_txp||17;if($('clsync'))$('clsync').value=c.lora_sync||18;if($('cadu'))$('cadu').value=c.admin_user||'admin';calcRf()}}catch(e){}}
 async function loadWL(){if(!authToken)return;try{var r=await fetch('/api/whitelist');if(r.ok)updw(await r.json())}catch(e){}}
 async function saveWifi(){var c={wifi_ssid:$('cws').value,wifi_pass:$('cwp').value};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok)toast('Credenciales WiFi guardadas. Reinicie para asociar.','success');else toast('Error al guardar credenciales WiFi','error')}catch(e){toast('Error de conexion HTTP','error')}}
 async function saveAp(){var p=$('capp').value;if(p.length>0&&p.length<8){toast('La clave WPA2 debe tener minimo 8 caracteres','warning');return}var c={ap_ssid:$('caps').value.trim()||'IoT-Gateway',ap_pass:p,ap_ch:parseInt($('capc').value)||1,ap_max:parseInt($('capm').value)||4};try{var r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});if(r.ok){toast('Parametros AP guardados en NVS correctamente.','success');$('capp').value='';poll()}else toast('Error al guardar AP','error')}catch(e){toast('Error de comunicacion','error')}}
@@ -1964,7 +1960,7 @@ $('btnOta').disabled=false;
 $('otaBar').style.background='var(--err)';
 $('otaStatus').textContent='Error de conexion durante la subida';
 };
-xhr.open('POST','/api/ota?token='+encodeURIComponent(authToken),true);
+xhr.open('POST','/api/ota',true);
 if(authToken)xhr.setRequestHeader('X-Auth-Token',authToken);
 xhr.send(fd);
 }

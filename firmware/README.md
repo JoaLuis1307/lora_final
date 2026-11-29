@@ -337,6 +337,11 @@ sesion.
 
 ## 6. Instalacion y uso
 
+Antes de provisionar equipos nuevos, copie `gateway/secrets.example.h` y
+`node/secrets.example.h` como `secrets.local.h` en cada directorio y asigne
+credenciales unicas. Los archivos locales estan excluidos de Git; los valores
+por defecto solo permiten realizar la configuracion inicial.
+
 ### 6.1 Hardware
 
 - 2x ESP32-S3 (o ESP32 clasico)

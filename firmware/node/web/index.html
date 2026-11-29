@@ -189,7 +189,7 @@ input:checked + .slider:before{transform:translateX(20px)}
       <div class="auth-err" id="authErr"></div>
       <div class="fg">
         <label>Usuario</label>
-        <input id="loginUser" placeholder="Luis" autocomplete="username">
+        <input id="loginUser" placeholder="admin" autocomplete="username">
       </div>
       <div class="fg">
         <label>Contrasena</label>
@@ -230,7 +230,7 @@ input:checked + .slider:before{transform:translateX(20px)}
     <div class="sep"></div>
     <span class="status-badge on" id="badge">Modo AP</span>
     <div class="sep"></div>
-    <div class="top-kv"><span>Operador</span><b id="top_user">Luis</b></div>
+    <div class="top-kv"><span>Operador</span><b id="top_user">admin</b></div>
     <button class="btn-logout" onclick="doLogout()">Salir</button>
   </div>
 </div>
@@ -696,8 +696,8 @@ input:checked + .slider:before{transform:translateX(20px)}
         <div class="card-head">Seguridad AAA de Consola Web (Credenciales de Operador)</div>
         <div class="card-body">
           <div class="row2">
-            <div class="fg"><label>Usuario Administrador (PRIV-15)</label><input id="cadu" placeholder="Luis" maxlength="30"><div class="help">Usuario requerido para acceso HTTP y API REST</div></div>
-            <div class="fg"><label>Nueva Contrasena AAA</label><input id="cadp" type="password" placeholder="Dejar vacio para conservar actual (130798UNSA)"><div class="help">Protege la consola web y la actualizacion inalambrica OTA</div></div>
+            <div class="fg"><label>Usuario Administrador (PRIV-15)</label><input id="cadu" placeholder="admin" maxlength="30"><div class="help">Usuario requerido para acceso HTTP y API REST</div></div>
+            <div class="fg"><label>Nueva Contrasena AAA</label><input id="cadp" type="password" placeholder="Dejar vacio para conservar actual"><div class="help">Protege la consola web y la actualizacion inalambrica OTA</div></div>
           </div>
           <div class="actions"><button class="btn btn-primary" onclick="saveAdmin()">Actualizar Credenciales AAA</button></div>
         </div>
@@ -820,17 +820,13 @@ window.addEventListener('keydown', function(e){
 });
 
 var authToken=localStorage.getItem('node_token')||sessionStorage.getItem('node_token')||'';
-var authUser=localStorage.getItem('node_user')||sessionStorage.getItem('node_user')||'Luis';
+var authUser=localStorage.getItem('node_user')||sessionStorage.getItem('node_user')||'admin';
 if($('loginUser')&&authUser)$('loginUser').value=authUser;
 
 function _fetch(url,opts){
   opts=opts||{};
   opts.headers=opts.headers||{};
-  if(authToken){
-    opts.headers['X-Auth-Token']=authToken;
-    var sep=url.indexOf('?')>=0?'&':'?';
-    url=url+sep+'token='+encodeURIComponent(authToken);
-  }
+  if(authToken)opts.headers['X-Auth-Token']=authToken;
   return fetch(url,opts).then(function(r){
     if(r.status===401){
       authToken='';

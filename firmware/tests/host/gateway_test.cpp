@@ -73,6 +73,7 @@ int main() {
   receive(packet("N1,P2,U45,BAT3.72"));
   assert(router_get_offline_queue_count() == 1); // Fallo de publish aun conectado.
   publish_ok=true;
+  test_ms += 500;
   router_loop();
   assert(router_get_offline_queue_count() == 0);
   connected=false;

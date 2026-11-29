@@ -1,6 +1,19 @@
 #ifndef ECO_NODE_CONFIG_H
 #define ECO_NODE_CONFIG_H
 
+#if __has_include("secrets.local.h")
+#include "secrets.local.h"
+#endif
+#ifndef ECO_NODE_AP_PASS
+#define ECO_NODE_AP_PASS "EcoSetup!"
+#endif
+#ifndef ECO_NODE_ADMIN_USER
+#define ECO_NODE_ADMIN_USER "admin"
+#endif
+#ifndef ECO_NODE_ADMIN_PASS
+#define ECO_NODE_ADMIN_PASS "ChangeMe-Now!"
+#endif
+
 // Identificacion del nodo
 #define NODE_ID         "N3"
 #define NODE_NUM        1
@@ -63,7 +76,7 @@
 #define SEND_INTERVAL   30000
 #define MIN_SEND_INTERVAL 5000
 #define MAX_SEND_INTERVAL 3600000   // 1 hora
-#define NODE_ALLOW_LEGACY_COMMANDS 1  // Desactivar tras actualizar todos los gateways
+#define NODE_ALLOW_LEGACY_COMMANDS 0  // Produccion: exigir CRC y CID en comandos
 #define NODE_COMMAND_LISTEN_MS 8000UL
 
 // Deep sleep
@@ -90,14 +103,14 @@
 
 // WiFi AP para configuracion del nodo
 #define NODE_AP_SSID        "IoT-Node-Config"
-#define NODE_AP_PASS        "12345678"
+#define NODE_AP_PASS        ECO_NODE_AP_PASS
 #define NODE_AP_CHANNEL     1
 #define NODE_AP_MAX_CONN    2
 #define NODE_WEB_PORT       80
 
 // Credenciales web del nodo (se guardan en NVS) y Seguridad AAA
-#define NODE_ADMIN_USER        "Luis"
-#define NODE_ADMIN_PASS        "130798UNSA"
+#define NODE_ADMIN_USER        ECO_NODE_ADMIN_USER
+#define NODE_ADMIN_PASS        ECO_NODE_ADMIN_PASS
 #define NODE_DEFAULT_USER      NODE_ADMIN_USER
 #define NODE_DEFAULT_PASS      NODE_ADMIN_PASS
 #define NODE_SESSION_TIMEOUT_MS 1800000UL  // 30 minutos de sesion activa

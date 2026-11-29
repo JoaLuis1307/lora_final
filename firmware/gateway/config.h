@@ -1,15 +1,41 @@
 #ifndef ECO_GATEWAY_CONFIG_H
 #define ECO_GATEWAY_CONFIG_H
 
+#if __has_include("secrets.local.h")
+#include "secrets.local.h"
+#endif
+
+#ifndef ECO_WIFI_SSID
+#define ECO_WIFI_SSID ""
+#endif
+#ifndef ECO_WIFI_PASSWORD
+#define ECO_WIFI_PASSWORD ""
+#endif
+#ifndef ECO_MQTT_SERVER
+#define ECO_MQTT_SERVER ""
+#endif
+#ifndef ECO_MQTT_USER
+#define ECO_MQTT_USER ""
+#endif
+#ifndef ECO_MQTT_PASS
+#define ECO_MQTT_PASS ""
+#endif
+#ifndef ECO_WEB_ADMIN_USER
+#define ECO_WEB_ADMIN_USER "admin"
+#endif
+#ifndef ECO_WEB_ADMIN_PASS
+#define ECO_WEB_ADMIN_PASS "ChangeMe-Now!"
+#endif
+
 // WiFi
-#define WIFI_SSID       "LIZBETH_CASA 2.4"
-#define WIFI_PASSWORD   "@siul1307982026"
+#define WIFI_SSID       ECO_WIFI_SSID
+#define WIFI_PASSWORD   ECO_WIFI_PASSWORD
 
 // MQTT
-#define MQTT_SERVER        "179.197.88.129"
+#define MQTT_SERVER        ECO_MQTT_SERVER
 #define MQTT_PORT          1883
-#define MQTT_USER          "iotuser"
-#define MQTT_PASS          "130798"
+#define MQTT_USER          ECO_MQTT_USER
+#define MQTT_PASS          ECO_MQTT_PASS
 #define MQTT_CLIENT_ID     "ESP32S3_Gateway_01"
 #define MQTT_GATEWAY_ID    "gateway_01"
 #define MQTT_TOPIC_STATUS  "lora/gateway_01/status"
@@ -56,7 +82,7 @@
 
 // 0: publica nodos validos para permitir descubrimiento automatico.
 // 1: solo publica nodos registrados en la whitelist.
-#define LORA_REQUIRE_WHITELIST 0
+#define LORA_REQUIRE_WHITELIST 1
 
 // Tiempos
 #define RECONNECT_INTERVAL    5000
@@ -71,7 +97,7 @@
 
 // AP Mode
 #define AP_SSID             "IoT-Gateway"
-#define AP_PASSWORD         "12345678"
+#define AP_PASSWORD         "EcoSetup!"
 #define AP_CHANNEL          1
 #define AP_MAX_CONN         4
 
@@ -88,8 +114,8 @@
 
 // Web Server & AAA Security
 #define WEB_PORT               80
-#define WEB_ADMIN_USER         "Luis"
-#define WEB_ADMIN_PASS         "130798UNSA"
+#define WEB_ADMIN_USER         ECO_WEB_ADMIN_USER
+#define WEB_ADMIN_PASS         ECO_WEB_ADMIN_PASS
 #define WEB_SESSION_TIMEOUT_MS 1800000UL  // 30 minutos de sesion activa
 #define WEB_MAX_LOGIN_ATTEMPTS 5          // Bloqueo temporal tras 5 intentos fallidos
 #define WEB_LOCKOUT_MS         30000UL    // 30 segundos de bloqueo anti fuerza bruta

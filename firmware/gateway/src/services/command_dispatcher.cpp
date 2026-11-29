@@ -13,7 +13,7 @@ enum class State : uint8_t { Empty, Queued, AwaitingAck, Completed, LegacyAck, F
 struct Command {
   char node[eco::kNodeIdSize] = {};
   char name[12] = {};
-  uint32_t cid = 0, value = 0, created_ms = 0, sent_ms = 0, latency_ms = 0, ttl_ms = 60000;
+  uint32_t cid = 0, value = 0, created_ms = 0, sent_ms = 0, ready_ms = 0, latency_ms = 0, ttl_ms = 60000;
   uint8_t attempts = 0, max_attempts = 1, ack_code = 9;
   bool correlated = false;
   State state = State::Empty;
@@ -62,7 +62,7 @@ const char* command_submit_name(CommandSubmit result) {
 const char* command_submit_reason(CommandSubmit result) {
   switch (result) {
     case CommandSubmit::Queued: return "Comando encolado correctamente";
-    case CommandSubmit::Invalid: return "Comando no valido o parametro fuera de rango (1000 a 86400000 ms)";
+    case CommandSubmit::Invalid: return "Comando no valido o parametro fuera de rango (5000 a 3600000 ms)";
     case CommandSubmit::Unregistered: return "El nodo no esta autorizado en la lista de acceso (ACL)";
     case CommandSubmit::Busy: return "El nodo ya tiene un comando pendiente de confirmacion (ACK)";
     case CommandSubmit::Full: return "La cola de comandos del concentrador esta llena";
@@ -105,7 +105,7 @@ CommandSubmit command_dispatcher_submit(const String& id, const String& input, u
   if (!next_id) ++next_id;
   slot->cid = next_id++; cid = slot->cid;
   slot->value = code == 1 ? doc["value"].as<uint32_t>() : 0;
-  slot->created_ms = millis(); slot->ack_code = code; slot->correlated = node->protocol_version >= 2;
+  slot->created_ms = millis(); slot->ready_ms = slot->created_ms; slot->ack_code = code; slot->correlated = node->protocol_version >= 2;
   // Reboot nunca se reintenta automaticamente: un ACK perdido no debe reiniciar repetidamente la placa.
   slot->max_attempts = slot->correlated && code != 2 ? 3 : 1;
   slot->ttl_ms = node->sleeping ? node->expected_interval_ms * 3 + 60000 : 60000;
@@ -125,12 +125,17 @@ void command_dispatcher_loop() {
       if (strcmp(command.name, "ping") == 0) ++ping_stats.timeouts;
       transition(command, State::Failed, "ack_timeout");
     }
-    else command.state = State::Queued;
+    else {
+      command.state = State::Queued;
+      const uint32_t shift = command.attempts > 3 ? 3 : command.attempts - 1;
+      command.ready_ms = now + (500UL << shift);
+    }
   }
   if (inflight || !lora_alive) return;
   Command* next = nullptr;
   for (auto& command : commands) {
     if (command.state != State::Queued) continue;
+    if (static_cast<int32_t>(now - command.ready_ms) < 0) continue;
     const auto* node = node_store_find(command.node);
     if (!node) continue;
     if (node->sleeping && (!node->seen || eco::elapsed(now, node->last_seen_ms) >= kReceiveWindowMs)) continue;

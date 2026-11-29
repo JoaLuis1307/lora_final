@@ -7,6 +7,7 @@
 #include "display_service.h"
 #include "web_service.h"
 #include "node_store.h"
+#include <ArduinoJson.h>
 
 WiFiClient mqtt_esp_client;
 PubSubClient mqtt_client(mqtt_esp_client);
@@ -20,36 +21,30 @@ static uint32_t latency_nonce = 0, latency_started_ms = 0;
 static String latency_topic;
 
 static void handle_gw_command(const String& msg) {
-  if (msg.indexOf("\"display\"") >= 0) {
-    int colon = msg.indexOf(':', msg.indexOf("\"display\""));
-    if (colon >= 0) {
-      int start = colon + 1;
-      while (start < (int)msg.length() && (msg[start] == ' ' || msg[start] == '{' || msg[start] == '"')) start++;
-      int end = start;
-      while (end < (int)msg.length() && isDigit(msg[end])) end++;
-      if (end > start) {
-        int val = msg.substring(start, end).toInt();
-        if (val >= 0 && val < DISP_COUNT) {
-          display_mode = (DisplayMode)val;
-          display_render();
-          Serial.print("  -> display mode changed to ");
-          Serial.println(val);
-        }
-      }
-    }
+  JsonDocument doc;
+  if (deserializeJson(doc, msg) || !doc.is<JsonObject>() || doc.size() != 1) {
+    Serial.println("  -> comando gateway JSON invalido");
     return;
   }
-  if (msg.indexOf("\"info\"") >= 0) {
+  if (!doc["display"].isNull()) {
+    if (!doc["display"].is<int>()) return;
+    const int val = doc["display"].as<int>();
+    if (val < 0 || val >= DISP_COUNT) return;
+    display_mode = static_cast<DisplayMode>(val);
+    display_render();
+    return;
+  }
+  if (doc["info"].is<int>() && doc["info"].as<int>() == 1) {
     mqtt_publish_info();
     Serial.println("  -> info published");
     return;
   }
-  if (msg.indexOf("\"stats\"") >= 0) {
+  if (doc["stats"].is<int>() && doc["stats"].as<int>() == 1) {
     mqtt_publish_stats(router_packets, router_crc_errors, node_store_count());
     Serial.println("  -> stats published");
     return;
   }
-  if (msg.indexOf("\"status\"") >= 0) {
+  if (doc["status"].is<int>() && doc["status"].as<int>() == 1) {
     mqtt_publish_status(true, WiFi.localIP().toString().c_str());
     Serial.println("  -> status published");
     return;

@@ -108,7 +108,7 @@ int main() {
   assert(node_store_update("N1","{\"sequence\":3,\"battery\":\"invalid\"}",-80,7)==Observation::Invalid);
   assert(command_dispatcher_submit("N1","request",cid)==CommandSubmit::Queued);
   command_dispatcher_loop(); const String first=frames.back();
-  for(int i=0;i<2;++i) { test_ms+=15001; command_dispatcher_loop(); assert(frames.back()==first); }
+  for(int i=0;i<2;++i) { test_ms+=15001; command_dispatcher_loop(); test_ms+=(500UL<<i); command_dispatcher_loop(); assert(frames.back()==first); }
   const size_t sent=frames.size(); test_ms+=15001; command_dispatcher_loop();
   assert(last_state()=="failed" && frames.size()==sent);
   // Un reboot se transmite una sola vez incluso si se pierde el ACK.
@@ -134,7 +134,7 @@ int main() {
   test_ms=UINT32_MAX-500; command_dispatcher_init(900);
   node_store_touch("N2");
   assert(command_dispatcher_submit("N2","ping",cid)==CommandSubmit::Queued);
-  command_dispatcher_loop(); test_ms+=15001; node_store_touch("N2"); command_dispatcher_loop();
+  command_dispatcher_loop(); test_ms+=15001; node_store_touch("N2"); command_dispatcher_loop(); test_ms+=500; command_dispatcher_loop();
   assert(last_state()=="awaiting_ack");
   assert(command_dispatcher_ack("N2",0,cid));
   lora_alive=false;
