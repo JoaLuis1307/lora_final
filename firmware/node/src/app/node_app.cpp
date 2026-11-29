@@ -54,18 +54,6 @@ static bool sleep_armed = false;
 static uint32_t sleep_since = 0;
 static Preferences app_prefs;
 
-// Distancia para el LED de nivel: usar el TOF como fuente principal y, si no
-// hay lectura valida, usar el ultrasonico como respaldo.
-static uint16_t led_distance_mm(const SensorData& d) {
-  if (d.tof_mm > 0) return d.tof_mm;
-  if (d.distance_cm > 0.0f) {
-    float mm = d.distance_cm * 10.0f;
-    if (mm > 65535.0f) mm = 65535.0f;
-    return (uint16_t)mm;
-  }
-  return 0;
-}
-
 // Deep sleep
 static void enter_deep_sleep() {
   Serial.println("=== ENTERING DEEP SLEEP ===");
@@ -181,6 +169,10 @@ static void read_and_print_ir() {
 }
 
 static void read_and_print_tof() {
+  if (!sensor_enabled[SENSOR_TOF]) {
+    Serial.println("  VL53L0X: DESACTIVADO (no se lee)");
+    return;
+  }
   if (sensor_healthy[SENSOR_TOF]) {
     uint16_t mm = 0;
     if (tof_read(mm)) {
@@ -252,6 +244,17 @@ static void handle_serial() {
     return;
   }
 
+  // Entrar al portal AP sin necesidad de pulsar el boton.
+  if (c == 'a' || c == 'A') {
+    Serial.println("Solicitando modo AP por serie...");
+    app_prefs.begin("node", false);
+    app_prefs.putBool("ap_request", true);
+    app_prefs.end();
+    delay(200);
+    ESP.restart();
+    return;
+  }
+
   if (c >= '0' && c <= '2') {
     current_mode = (NodeMode)(c - '0');
     if (current_mode == MODE_DEBUG_SINGLE) {
@@ -291,8 +294,10 @@ void app_init() {
   // Inicializar LoRa y sensores SIEMPRE (necesarios en modo AP y normal)
   lora_init((float)node_config_get_lora_freq() * 1000000.0f);
   if (lora_ready) node_led_lora_on();
-  sensor_init();
+  // Aplicar la mascara guardada ANTES de iniciar: asi un VL53L0X desactivado
+  // no se inicializa ni genera lecturas.
   sensor_set_mask(node_config_get_sensor_mask());
+  sensor_init();
   if (wake_sources() != 0) {
     rtc_gpio_deinit((gpio_num_t)WAKEUP_GPIO);
   }
@@ -338,6 +343,9 @@ void app_init() {
     delay(200);
   }
   debug_all_sensors();
+  // Aplicar el nivel real apenas despierta (evita el verde por defecto al
+  // iniciar despues de un deep sleep).
+  node_led_update(sensor_level_distance_mm());
   Serial.println("-------------------------------");
   Serial.println();
 
@@ -360,7 +368,7 @@ void app_loop() {
     command_check();
 
     SensorData led_d = sensor_read_all();
-    node_led_update(led_distance_mm(led_d));
+    node_led_update(sensor_level_distance_mm());
 
     // Enviar datos LoRa periodicamente incluso en modo AP
     if (now - last_send >= command_get_interval() + send_jitter) {
@@ -393,7 +401,7 @@ void app_loop() {
   handle_serial();
 
   SensorData led_d = sensor_read_all();
-  node_led_update(led_distance_mm(led_d));
+  node_led_update(sensor_level_distance_mm());
 
   if (menu_dirty) {
     menu_dirty = false;
@@ -408,7 +416,11 @@ void app_loop() {
         send_jitter = random(0, 3000);
         if (report_send()) {
           node_led_lora_blink();
-          if (node_config_get_deep_sleep()) {
+          // Con bateria critica no dormir: un brownout congelaria el LED
+          // justo cuando mas falta hace verificar el estado.
+          if (led_d.batt_critical) {
+            Serial.println("Deep sleep omitido: bateria critica");
+          } else if (node_config_get_deep_sleep()) {
             sleep_armed = true;
             sleep_since = millis();
           }

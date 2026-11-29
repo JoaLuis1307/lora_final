@@ -7,6 +7,7 @@
 #include "../drivers/tof_driver.h"
 #include "../drivers/gps_driver.h"
 #include "battery_service.h"
+#include "node_config_service.h"
 
 bool sensor_healthy[SENSOR_COUNT] = {false};
 bool sensor_enabled[SENSOR_COUNT] = {true, true, true, true, true, true};
@@ -28,6 +29,14 @@ static unsigned long gps_last_activity_ms = 0;
 static uint32_t gps_last_chars = 0;
 
 void sensor_set_mask(uint8_t mask) {
+#if !ULTRASONIC_ENABLE
+  // El HC-SR04 queda fuera aunque NVS o el portal pidan activarlo.
+  mask &= ~(1U << SENSOR_ULTRA);
+#endif
+#if !IR_ENABLE
+  // El IR queda fuera: daba obstacle constante y no servia para el nivel.
+  mask &= ~(1U << SENSOR_IR);
+#endif
   cached_valid = false;
   for (int i = 0; i < SENSOR_COUNT; i++) {
     sensor_enabled[i] = (mask >> i) & 1;
@@ -42,16 +51,87 @@ uint8_t sensor_get_mask() {
   return mask;
 }
 
+// Aplica el offset guardado en NVS, PERO nunca permite que una lectura cruda
+// de 10 cm o menos se vuelva verde: por debajo del umbral manda el rojo aunque
+// el offset sea negativo. El offset solo ajusta lecturas mas lejanas (vacio).
+static uint16_t tof_corrected_mm(uint16_t raw_mm) {
+  if (raw_mm == 0) return 0;
+  if (raw_mm <= FULL_THRESHOLD_MM) return raw_mm;
+  long corrected = (long)raw_mm - node_config_get_tof_offset_mm();
+  if (corrected <= 0) return 1;
+  if (corrected > 65535L) return 65535;
+  return (uint16_t)corrected;
+}
+
+uint16_t sensor_level_distance_mm() {
+  // Sin cache: node_led_update() debe ver el cambio del TOF en el mismo loop.
+  if (sensor_enabled[SENSOR_TOF] && sensor_healthy[SENSOR_TOF]) {
+    uint16_t tof_val = 0;
+    if (tof_read(tof_val) && tof_val > 0) return tof_corrected_mm(tof_val);
+    // Muy cerca del minimo del VL53L0X: tof_read() lo rechaza, pero el LED
+    // debe marcar rojo, no verde como si el sensor viera el fondo.
+    if (tof_is_too_close()) return 1;
+  }
+#if ULTRASONIC_ENABLE
+  if (sensor_enabled[SENSOR_ULTRA] && sensor_healthy[SENSOR_ULTRA]) {
+    float cm = ultra_read_cm();
+    if (cm > 0.0f) {
+      float mm = cm * 10.0f;
+      if (mm > 65535.0f) mm = 65535.0f;
+      return (uint16_t)mm;
+    }
+  }
+#endif
+  return 0;
+}
+
+bool sensor_calibrate_tof_offset(uint16_t& raw_mm, int& offset_mm) {
+  if (!sensor_enabled[SENSOR_TOF] || !sensor_healthy[SENSOR_TOF]) return false;
+
+  // Promedio de 3 lecturas reales para no calibrar con un pico de ruido.
+  uint32_t sum = 0;
+  int samples = 0;
+  for (int i = 0; i < 3; i++) {
+    uint16_t v = 0;
+    if (tof_read(v) && v > 0) {
+      sum += v;
+      samples++;
+    }
+  }
+  if (samples == 0) return false;
+
+  uint16_t avg = (uint16_t)((sum + samples / 2) / samples);
+  long off = (long)avg - FULL_THRESHOLD_MM;
+  if (off < TOF_OFFSET_MIN_MM || off > TOF_OFFSET_MAX_MM) return false;
+
+  raw_mm = avg;
+  offset_mm = (int)off;
+  return true;
+}
+
 void sensor_init() {
   battery_service_init();
   sensor_healthy[SENSOR_INA219] = ina219_init();
   mq135_init();
   sensor_healthy[SENSOR_MQ135] = true;
+#if ULTRASONIC_ENABLE
   ultra_init();
   sensor_healthy[SENSOR_ULTRA] = true;
+#else
+  sensor_healthy[SENSOR_ULTRA] = false;
+#endif
+#if IR_ENABLE
   ir_init();
   sensor_healthy[SENSOR_IR] = true;
-  sensor_healthy[SENSOR_TOF] = tof_init();
+#else
+  sensor_healthy[SENSOR_IR] = false;
+#endif
+  if (sensor_enabled[SENSOR_TOF]) {
+    sensor_healthy[SENSOR_TOF] = tof_init();
+  } else {
+    sensor_healthy[SENSOR_TOF] = false;
+    Serial.println("VL53L0X desactivado por configuracion: no se inicializa ni se lee");
+  }
   gps_init();
   // Solo se marca sano cuando realmente llegan datos NMEA.
   sensor_healthy[SENSOR_GPS] = false;
@@ -151,7 +231,9 @@ SensorData sensor_read_all() {
   if (sensor_enabled[SENSOR_TOF] && sensor_healthy[SENSOR_TOF]) {
     uint16_t tof_val = 0;
     if (tof_read(tof_val)) {
-      d.tof_mm = tof_val;
+      d.tof_mm = tof_corrected_mm(tof_val);
+    } else if (tof_is_too_close()) {
+      d.tof_mm = 1;
     }
   }
 

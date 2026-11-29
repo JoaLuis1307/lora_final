@@ -141,6 +141,16 @@ bool tof_read(uint16_t& distance_mm) {
   return true;
 }
 
+bool tof_is_too_close() {
+  // Sin timeout y con crudo por debajo del minimo medible: hay un objeto
+  // pegado al sensor, aunque tof_read() lo haya descartado.
+  return !last_timeout && last_raw_mm > 0 && last_raw_mm < TOF_MIN_MM;
+}
+
+uint16_t tof_last_raw_mm() {
+  return last_raw_mm;
+}
+
 void tof_debug_print() {
   Serial.print("  Crudo: ");
   Serial.print(last_raw_mm);

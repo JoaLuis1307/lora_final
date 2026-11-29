@@ -6,6 +6,7 @@
 
 static bool ap_active = false;
 static bool sta_connected = false;
+static bool retry_default_credentials = false;  // Alterna NVS / config.h al reconectar
 static String ip_addr = "";
 static Preferences prefs;
 static DNSServer dns_server;
@@ -285,10 +286,20 @@ void wifi_reconnect() {
   if (saved_ssid.length() == 0) saved_ssid = WIFI_SSID;
   if (saved_pass.length() == 0) saved_pass = WIFI_PASSWORD;
 
-  Serial.println("WiFi reconectando a " + saved_ssid + "...");
+  // Si las credenciales guardadas fallan de forma persistente, probar tambien
+  // las compiladas (config.h / secrets.local.h) en los reintentos al aire.
+  const bool defaults_differ = (saved_ssid != String(WIFI_SSID) ||
+                                saved_pass != String(WIFI_PASSWORD));
+  const bool use_defaults = defaults_differ && retry_default_credentials;
+  const String ssid = use_defaults ? String(WIFI_SSID) : saved_ssid;
+  const String pass = use_defaults ? String(WIFI_PASSWORD) : saved_pass;
+  retry_default_credentials = !retry_default_credentials;
+
+  Serial.println("WiFi reconectando a " + ssid +
+                 (use_defaults ? " (config.h)" : " (NVS)") + "...");
   WiFi.disconnect();
   delay(100);
-  WiFi.begin(saved_ssid.c_str(), saved_pass.c_str());
+  WiFi.begin(ssid.c_str(), pass.c_str());
 }
 
 void wifi_ap_enter() {

@@ -36,6 +36,7 @@ static int cfg_lora_txp = LORA_TX_POWER_DBM;
 static int cfg_lora_sync = LORA_SYNC_WORD;
 static int cfg_deep_sleep = DEEP_SLEEP_ENABLE;
 static uint8_t cfg_sensor_mask = DEFAULT_SENSOR_MASK;
+static int cfg_tof_offset_mm = 0;
 static char cfg_admin_user[32] = NODE_ADMIN_USER;
 static char cfg_admin_pass[32] = NODE_ADMIN_PASS;
 static char active_token[33] = "";
@@ -119,6 +120,10 @@ static void handle_sensors() {
   json += ",\"ultrasonic_cm\":" + String(sd.distance_cm, 1);
   json += ",\"ir_obstacle\":" + String(sd.obstacle ? "true" : "false");
   json += ",\"tof_cm\":" + String(sd.tof_mm / 10.0, 1);
+  json += ",\"tof_enabled\":" + String(sensor_enabled[SENSOR_TOF] ? "true" : "false");
+  json += ",\"tof_raw_mm\":" + String(sensor_enabled[SENSOR_TOF] ? tof_last_raw_mm() : 0);
+  json += ",\"tof_offset_mm\":" + String(cfg_tof_offset_mm);
+  json += ",\"tof_threshold_mm\":" + String(FULL_THRESHOLD_MM);
   json += ",\"lat\":" + String(sd.lat, 6);
   json += ",\"lng\":" + String(sd.lng, 6);
   json += ",\"satellites\":" + String(sd.satellites);
@@ -152,6 +157,8 @@ static void handle_config_get() {
   json += ",\"lora_sync\":" + String(cfg_lora_sync);
   json += ",\"deep_sleep\":" + String(cfg_deep_sleep ? "true" : "false");
   json += ",\"sensor_mask\":" + String(cfg_sensor_mask);
+  json += ",\"tof_offset_mm\":" + String(cfg_tof_offset_mm);
+  json += ",\"tof_threshold_mm\":" + String(FULL_THRESHOLD_MM);
   json += ",\"admin_user\":\"" + String(cfg_admin_user) + "\"";
   json += "}";
   server.send(200, "application/json", json);
@@ -274,6 +281,29 @@ static void handle_config_post() {
     return;
   }
 
+  // Calibracion del TOF: "Calibrar aqui" mide el crudo y calcula el offset
+  // necesario para que esa posicion valga FULL_THRESHOLD_MM (10 cm).
+  uint16_t tof_cal_raw_mm = 0;
+  int tof_cal_offset_mm = 0;
+  bool tof_calibrated = false;
+  if (doc.containsKey("tof_calibrate") && doc["tof_calibrate"].is<bool>() && doc["tof_calibrate"].as<bool>()) {
+    if (!sensor_calibrate_tof_offset(tof_cal_raw_mm, tof_cal_offset_mm)) {
+      server.send(400, "application/json",
+        "{\"ok\":false,\"error\":\"No hay lectura valida del VL53L0X. Coloque el objeto a 10 cm y reintente.\"}");
+      return;
+    }
+    cfg_tof_offset_mm = tof_cal_offset_mm;
+    tof_calibrated = true;
+  } else if (doc.containsKey("tof_offset_mm") && doc["tof_offset_mm"].is<int>()) {
+    int tof_off = doc["tof_offset_mm"].as<int>();
+    if (tof_off < TOF_OFFSET_MIN_MM || tof_off > TOF_OFFSET_MAX_MM) {
+      server.send(400, "application/json",
+        "{\"ok\":false,\"error\":\"Offset TOF fuera de rango (-2000 a 2000 mm)\"}");
+      return;
+    }
+    cfg_tof_offset_mm = tof_off;
+  }
+
   String adu = extract_str(body, "admin_user");
   String adp = extract_str(body, "admin_pass");
 
@@ -349,7 +379,12 @@ static void handle_config_post() {
   int sm = extract_int(body, "sensor_mask");
   if (sm >= 0 && sm <= 63) {
     cfg_sensor_mask = (uint8_t)sm;
+    bool tof_was_enabled = sensor_enabled[SENSOR_TOF];
     sensor_set_mask(cfg_sensor_mask);
+    // Si se acaba de reactivar, inicializarlo ahora en vez de esperar al retry.
+    if (sensor_enabled[SENSOR_TOF] && !tof_was_enabled && !sensor_healthy[SENSOR_TOF]) {
+      sensor_healthy[SENSOR_TOF] = tof_init();
+    }
   }
 
   node_config_save();
@@ -357,6 +392,14 @@ static void handle_config_post() {
     lora_reconfigure((float)cfg_lora_freq * 1000000.0f, cfg_lora_sf, cfg_lora_bw, cfg_lora_cr, cfg_lora_txp, (uint8_t)cfg_lora_sync);
   }
   if (credentials_changed) { active_token[0] = '\0'; last_auth_ms = 0; }
+  if (tof_calibrated) {
+    String resp = "{\"ok\":true,\"msg\":\"TOF calibrado y guardado en NVS.\",\"raw_mm\":";
+    resp += String(tof_cal_raw_mm);
+    resp += ",\"offset_mm\":" + String(tof_cal_offset_mm);
+    resp += ",\"threshold_mm\":" + String(FULL_THRESHOLD_MM) + "}";
+    server.send(200, "application/json", resp);
+    return;
+  }
   server.send(200, "application/json", credentials_changed ?
     "{\"ok\":true,\"msg\":\"Configuracion guardada. Inicie sesion de nuevo.\",\"reauth_required\":true}" :
     "{\"ok\":true,\"msg\":\"Configuracion guardada.\"}");
@@ -415,7 +458,12 @@ static void handle_reset() {
   cfg_lora_sync = LORA_SYNC_WORD;
   cfg_deep_sleep = DEEP_SLEEP_ENABLE;
   cfg_sensor_mask = DEFAULT_SENSOR_MASK;
+  cfg_tof_offset_mm = 0;
+  bool tof_was_enabled = sensor_enabled[SENSOR_TOF];
   sensor_set_mask(cfg_sensor_mask);
+  if (sensor_enabled[SENSOR_TOF] && !tof_was_enabled && !sensor_healthy[SENSOR_TOF]) {
+    sensor_healthy[SENSOR_TOF] = tof_init();
+  }
   node_config_save();
   lora_reconfigure((float)cfg_lora_freq * 1000000.0f, cfg_lora_sf, cfg_lora_bw, cfg_lora_cr, cfg_lora_txp, (uint8_t)cfg_lora_sync);
   server.send(200, "application/json", "{\"ok\":true,\"msg\":\"Valores por defecto restaurados.\"}");
@@ -531,6 +579,11 @@ void node_config_load() {
   }
   strncpy(cfg_ap_ssid, cfg_prefs.getString("ap_ssid", NODE_AP_SSID).c_str(), sizeof(cfg_ap_ssid) - 1);
   strncpy(cfg_ap_pass, cfg_prefs.getString("ap_pass", NODE_AP_PASS).c_str(), sizeof(cfg_ap_pass) - 1);
+#ifdef NODE_FORCE_AP_PASS
+  // Viene de secrets.local.h: gana sobre una clave vieja guardada en NVS.
+  strncpy(cfg_ap_pass, NODE_AP_PASS, sizeof(cfg_ap_pass) - 1);
+  cfg_ap_pass[sizeof(cfg_ap_pass) - 1] = '\0';
+#endif
   cfg_ap_ch = cfg_prefs.getInt("ap_ch", NODE_AP_CHANNEL);
   if (cfg_ap_ch < 1 || cfg_ap_ch > 13) cfg_ap_ch = NODE_AP_CHANNEL;
   cfg_ap_max = cfg_prefs.getInt("ap_max", NODE_AP_MAX_CONN);
@@ -557,10 +610,19 @@ void node_config_load() {
   cfg_deep_sleep = cfg_prefs.getInt("d_sleep", DEEP_SLEEP_ENABLE);
   cfg_deep_sleep = cfg_deep_sleep == 1 ? 1 : 0;
   cfg_sensor_mask = cfg_prefs.getUChar("s_mask", DEFAULT_SENSOR_MASK);
+  cfg_tof_offset_mm = cfg_prefs.getInt("t_offset", 0);
+  if (cfg_tof_offset_mm < TOF_OFFSET_MIN_MM || cfg_tof_offset_mm > TOF_OFFSET_MAX_MM) cfg_tof_offset_mm = 0;
   strncpy(cfg_admin_user, cfg_prefs.getString("adm_user", NODE_ADMIN_USER).c_str(), sizeof(cfg_admin_user) - 1);
   strncpy(cfg_admin_pass, cfg_prefs.getString("adm_pass", NODE_ADMIN_PASS).c_str(), sizeof(cfg_admin_pass) - 1);
   if (cfg_admin_user[0] == '\0') strncpy(cfg_admin_user, NODE_ADMIN_USER, sizeof(cfg_admin_user) - 1);
   if (strlen(cfg_admin_pass) < 6) strncpy(cfg_admin_pass, NODE_ADMIN_PASS, sizeof(cfg_admin_pass) - 1);
+#ifdef NODE_FORCE_ADMIN_PASS
+  // Viene de secrets.local.h: gana sobre credenciales viejas guardadas en NVS.
+  strncpy(cfg_admin_user, NODE_ADMIN_USER, sizeof(cfg_admin_user) - 1);
+  cfg_admin_user[sizeof(cfg_admin_user) - 1] = '\0';
+  strncpy(cfg_admin_pass, NODE_ADMIN_PASS, sizeof(cfg_admin_pass) - 1);
+  cfg_admin_pass[sizeof(cfg_admin_pass) - 1] = '\0';
+#endif
   cfg_prefs.end();
 
   lora_curr_sf = cfg_lora_sf;
@@ -586,6 +648,7 @@ void node_config_save() {
   cfg_prefs.putInt("l_sync", cfg_lora_sync);
   cfg_prefs.putInt("d_sleep", cfg_deep_sleep);
   cfg_prefs.putUChar("s_mask", cfg_sensor_mask);
+  cfg_prefs.putInt("t_offset", cfg_tof_offset_mm);
   cfg_prefs.putString("adm_user", cfg_admin_user);
   cfg_prefs.putString("adm_pass", cfg_admin_pass);
   cfg_prefs.end();
@@ -675,6 +738,10 @@ int node_config_get_deep_sleep() {
 
 uint8_t node_config_get_sensor_mask() {
   return cfg_sensor_mask;
+}
+
+int node_config_get_tof_offset_mm() {
+  return cfg_tof_offset_mm;
 }
 
 int node_config_get_wifi_mode() {

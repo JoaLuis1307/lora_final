@@ -443,6 +443,33 @@ input:checked + .slider:before{transform:translateX(20px)}
         </div>
       </div>
 
+      <div class="card">
+        <div class="card-head">Calibracion del Sensor Laser ToF (VL53L0X)</div>
+        <div class="card-body">
+          <div class="stats" style="margin-bottom:12px">
+            <div class="stat"><div class="val" id="ct_raw">-- mm</div><div class="lbl">Lectura cruda</div></div>
+            <div class="stat"><div class="val" id="ct_corr">-- mm</div><div class="lbl">Distancia usada por LEDs</div></div>
+            <div class="stat"><div class="val" id="ct_off">0 mm</div><div class="lbl">Offset guardado</div></div>
+            <div class="stat"><div class="val" id="ct_thr">100 mm</div><div class="lbl">Umbral rojo (10 cm)</div></div>
+          </div>
+          <p style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:6px">
+            Coloque un objeto o pared a <b>10 cm</b> del sensor y pulse <b>Calibrar aqui</b>. El nodo guardara el offset en NVS para que esa posicion valga exactamente <b>100 mm</b>: ahi el LED se pone rojo; mas lejos, verde.
+          </p>
+          <div class="help" style="margin-bottom:14px">Contenedor de 1 m: vacio ≈ 1000 mm, lleno ≤ 100 mm. El offset nunca puede hacer que 10 cm se vuelva verde.</div>
+          <div class="fg" style="max-width:280px;margin-bottom:10px">
+            <label>Offset manual (mm)</label>
+            <input id="ct_off_input" type="number" min="-2000" max="2000" step="1" value="0">
+            <div class="help">distancia usada = lectura cruda - offset</div>
+          </div>
+          <div class="actions" style="margin-top:0">
+            <button class="btn btn-primary" onclick="calibrateTof()">Calibrar aqui (10 cm)</button>
+            <button class="btn btn-outline" onclick="saveTofOffset()">Guardar offset</button>
+            <button class="btn btn-outline" onclick="resetTofOffset()">Quitar calibracion</button>
+          </div>
+          <div id="ct_msg" style="margin-top:10px;font-size:11.5px;color:var(--muted);font-family:Consolas,monospace">Offset actual cargado desde NVS.</div>
+        </div>
+      </div>
+
       <div class="row2">
         <div class="card">
           <div class="card-head">Historico de Bateria (SoC % y Corriente mA)</div>
@@ -1256,6 +1283,7 @@ function upds(d){
   sv('s_ir',d.ir_obstacle!=null?(d.ir_obstacle?'Detectado':'Libre'):'--','');
   sv('s_tof',d.tof_cm!=null?d.tof_cm.toFixed(1):'--','cm');
   if(d.tof_cm!=null)pushNH(nhist.tof,d.tof_cm);
+  updTofCal(d);
 
   if($('nch2_val'))$('nch2_val').innerHTML='Ultrasonido: <b>'+(d.ultrasonic_cm!=null?d.ultrasonic_cm.toFixed(1):'--')+' cm</b> · ToF: <b>'+(d.tof_cm!=null?d.tof_cm.toFixed(1):'--')+' cm</b>';
 
@@ -1306,6 +1334,58 @@ function poll(){_fetch('/api/status').then(function(r){return r.json()}).then(up
 function pollSensors(){_fetch('/api/sensors').then(function(r){return r.json()}).then(upds).catch(function(){});}
 function pollRadio(){_fetch('/api/lora_radio').then(function(r){return r.json()}).then(updLora).catch(function(){});}
 
+function updTofCal(d){
+  var off=d.tof_enabled===false;
+  if($('ct_raw'))$('ct_raw').textContent=off?'DESACTIVADO':(d.tof_raw_mm!=null?d.tof_raw_mm+' mm':'-- mm');
+  if($('ct_corr'))$('ct_corr').textContent=off?'-- mm':(d.tof_cm!=null?(d.tof_cm*10).toFixed(0)+' mm':'-- mm');
+  if($('ct_off'))$('ct_off').textContent=(d.tof_offset_mm!=null?d.tof_offset_mm:'--')+' mm';
+  if($('ct_thr'))$('ct_thr').textContent=(d.tof_threshold_mm!=null?d.tof_threshold_mm:100)+' mm';
+}
+
+function setTofMsg(txt,bad){
+  var el=$('ct_msg');
+  if(el){el.textContent=txt;el.style.color=bad?'#b91c1c':'#475569';}
+}
+
+async function postTofConfig(payload){
+  var r=await _fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  return await r.json();
+}
+
+async function calibrateTof(){
+  setTofMsg('Midiendo el VL53L0X (3 lecturas)...',false);
+  try{
+    var d=await postTofConfig({tof_calibrate:true});
+    if(d.ok){
+      setTofMsg('OK: crudo '+d.raw_mm+' mm -> offset '+d.offset_mm+' mm. Umbral '+d.threshold_mm+' mm.',false);
+      toast('TOF calibrado y guardado en NVS','success');
+      loadCfg();pollSensors();
+    }else{
+      setTofMsg('ERROR: '+(d.error||'No se pudo calibrar'),true);
+      toast('No se pudo calibrar el TOF','error');
+    }
+  }catch(e){setTofMsg('ERROR: sin respuesta del nodo',true);}
+}
+
+async function saveTofOffset(){
+  var el=$('ct_off_input');
+  var off=el?parseInt(el.value,10):0;
+  if(isNaN(off)||off<-2000||off>2000){setTofMsg('El offset debe estar entre -2000 y 2000 mm',true);return;}
+  try{
+    var d=await postTofConfig({tof_offset_mm:off});
+    if(d.ok){setTofMsg('Offset '+off+' mm guardado en NVS.',false);toast('Offset TOF guardado','success');loadCfg();pollSensors();}
+    else setTofMsg('ERROR: '+(d.error||'No se pudo guardar'),true);
+  }catch(e){setTofMsg('ERROR: sin respuesta del nodo',true);}
+}
+
+async function resetTofOffset(){
+  try{
+    var d=await postTofConfig({tof_offset_mm:0});
+    if(d.ok){setTofMsg('Calibracion eliminada (offset 0 mm).',false);toast('Calibracion TOF eliminada','info');loadCfg();pollSensors();}
+    else setTofMsg('ERROR: '+(d.error||'No se pudo guardar'),true);
+  }catch(e){setTofMsg('ERROR: sin respuesta del nodo',true);}
+}
+
 async function loadCfg(){
   try{
     var r=await _fetch('/api/config');
@@ -1323,6 +1403,7 @@ async function loadCfg(){
     if($('capc'))$('capc').value=d.ap_ch||1;
     if($('capm'))$('capm').value=d.ap_max||4;
     if($('cadu')&&d.admin_user)$('cadu').value=d.admin_user;
+    if($('ct_off_input')&&d.tof_offset_mm!=null)$('ct_off_input').value=d.tof_offset_mm;
   }catch(e){}
 }
 

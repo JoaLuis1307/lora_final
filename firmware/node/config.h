@@ -53,6 +53,11 @@
 #define TOF_MIN_MM      30
 #define TOF_MAX_MM      2000
 
+// Calibracion del VL53L0X: dist_corregida = dist_cruda - tof_offset_mm.
+// El offset se guarda en NVS y se ajusta desde el portal (Sensores).
+#define TOF_OFFSET_MIN_MM   (-2000)
+#define TOF_OFFSET_MAX_MM   2000
+
 // Sensores digitales
 #define MQ135_PIN       34
 #define TRIG_PIN        32
@@ -63,14 +68,20 @@
 #define GPS_RX          16
 #define GPS_TX          17
 
-// LEDs indicadores
+// LEDs indicadores (montaje con logica invertida: LOW = encendido)
 #define LED_ROJO        25  // Tanque lleno
 #define LED_VERDE       2   // Tanque disponible
 #define LED_AZUL        15  // LoRa conectado/funcionando
 
-// Contenedor de 1 m3 asumido como 1 m x 1 m x 1 m, con el sensor en la
-// parte superior. Al 85% quedan aproximadamente 150 mm hasta el sensor.
-#define FULL_THRESHOLD_MM  150
+// Nivel del contenedor: sensor en la tapa, 1000 mm hasta el fondo cuando esta
+// vacio y 100 mm cuando esta lleno.
+//   fill% = (ALTURA - distancia) / (ALTURA - LLENO) * 100
+// Criterio del LED (solo dos estados, sin intermitentes de nivel):
+//   distancia >  100 mm -> verde (sensor lejos / contenedor vacio)
+//   distancia <= 100 mm -> rojo fijo (sensor a 10 cm o menos / lleno)
+#define NIVEL_ALTURA_MM       1000
+#define NIVEL_LLENO_MM         100
+#define FULL_THRESHOLD_MM      100  // 10 cm
 
 // Tiempos
 #define SEND_INTERVAL   30000
@@ -86,7 +97,11 @@
 #define DEBOUNCE_MS         100
 
 // Sensores - mascara de habilitacion por defecto (todos activos = 0x3F = 63)
-#define DEFAULT_SENSOR_MASK  0x3F
+// HC-SR04 e IR desactivados: el TOF manda y los otros no deben interferir ni
+// llenar el serial con timeouts. Cambiar a 1 para volver a usarlos.
+#define ULTRASONIC_ENABLE    0
+#define IR_ENABLE            0
+#define DEFAULT_SENSOR_MASK  ((ULTRASONIC_ENABLE ? 0x3F : 0x3B) & (IR_ENABLE ? 0xFF : 0xF7))
 
 // Bateria Li-ion 18650
 #define BATT_CAPACITY_MAH   1600.0f

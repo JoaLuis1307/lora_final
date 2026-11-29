@@ -54,4 +54,13 @@ SensorData sensor_read_all();
 void sensor_set_mask(uint8_t mask);
 uint8_t sensor_get_mask();
 
+// Distancia para el LED de nivel: lee el TOF directamente (sin cache) para que
+// el indicador siga al sensor en el mismo ciclo. 0 = sin lectura valida.
+uint16_t sensor_level_distance_mm();
+
+// Calibracion: promedia varias lecturas crudas y devuelve el offset que hace
+// que esa posicion valga FULL_THRESHOLD_MM (10 cm, cambio rojo/verde).
+// Devuelve false si el VL53L0X no entrega lectura valida.
+bool sensor_calibrate_tof_offset(uint16_t& raw_mm, int& offset_mm);
+
 #endif
