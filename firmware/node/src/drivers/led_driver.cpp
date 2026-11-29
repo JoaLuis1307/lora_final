@@ -1,10 +1,15 @@
 #include "led_driver.h"
 #include "../../config.h"
 
-// Montaje con logica invertida: LOW enciende, HIGH apaga.
+// Nivel electrico de los LEDs segun el montaje real.
 // Nota: el LED azul integrado de la placa comparte GPIO 2 con LED_VERDE.
+#if LED_ACTIVE_HIGH
+#define LED_ON  HIGH
+#define LED_OFF LOW
+#else
 #define LED_ON  LOW
 #define LED_OFF HIGH
+#endif
 
 static const unsigned long NIVEL_FALLO_BLINK_MS = 500;  // sin lectura valida
 
@@ -106,30 +111,31 @@ static const char* nivel_nombre(NivelLedEstado estado) {
   }
 }
 
+static void nivel_apply(NivelLedEstado estado, unsigned long now, uint16_t distance_mm) {
+  if (estado != nivel_estado) {
+    // Mostrar en centimetros; el umbral interno sigue siendo en mm.
+    Serial.print("[LED] distancia=");
+    Serial.print(distance_mm / 10.0f, 1);
+    Serial.print(" cm (umbral ");
+    Serial.print(FULL_THRESHOLD_MM / 10.0f, 1);
+    Serial.print(" cm) -> ");
+    Serial.println(nivel_nombre(estado));
+  }
+  nivel_set_state(estado, now);
+}
+
 void node_led_update(uint16_t distance_mm) {
   unsigned long now = millis();
 
-  NivelLedEstado objetivo;
   if (distance_mm == 0) {
-    // Ningun sensor entrego lectura valida: rojo intermitente, nunca verde.
-    objetivo = NIVEL_ROJO_INTERMITENTE_FALLO;
-  } else if (distance_mm <= FULL_THRESHOLD_MM) {
-    // Objeto / nivel cerca del sensor: contenedor lleno -> rojo fijo.
-    objetivo = NIVEL_ROJO;
+    // Sin lectura valida: rojo intermitente, nunca verde.
+    nivel_apply(NIVEL_ROJO_INTERMITENTE_FALLO, now, distance_mm);
   } else {
-    // TOF ve el fondo a ~1 m: contenedor vacio -> verde fijo.
-    objetivo = NIVEL_VERDE;
+    // Umbral unico e inmediato: 10 cm o menos = lleno (rojo); mas lejos = verde.
+    // Incluye 0 mm: objeto pegado al sensor tambien es lleno.
+    nivel_apply(distance_mm <= FULL_THRESHOLD_MM ? NIVEL_ROJO : NIVEL_VERDE,
+                now, distance_mm);
   }
-
-  if (objetivo != nivel_estado) {
-    Serial.print("[LED] distancia=");
-    Serial.print(distance_mm);
-    Serial.print(" mm (umbral ");
-    Serial.print(FULL_THRESHOLD_MM);
-    Serial.print(") -> ");
-    Serial.println(nivel_nombre(objetivo));
-  }
-  nivel_set_state(objetivo, now);
 
   // LoRa blink no bloqueante
   if (lora_blink_active && (now - lora_blink_start >= LORA_BLINK_DURATION)) {

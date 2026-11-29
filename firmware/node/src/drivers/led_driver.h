@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 
-// Inicializar LEDs (logica invertida: LOW enciende, HIGH apaga)
+// Inicializar LEDs (nivel electrico definido por LED_ACTIVE_HIGH en config.h)
 void node_led_init();
 
 // LED Rojo: Tanque lleno
@@ -20,10 +20,10 @@ void node_led_lora_off();
 void node_led_lora_blink();
 
 // Actualizar LEDs segun nivel del tanque y estado LoRa.
-// distance_mm = distancia medida en mm (menor = mas lleno):
-//   > FULL_THRESHOLD_MM  -> verde fijo (vacio)
-//   <= FULL_THRESHOLD_MM -> rojo fijo (lleno / objeto cerca)
-//   0                    -> rojo intermitente rapido (sin lectura valida)
+// distance_mm = distancia leida en mm (menor = mas lleno):
+//   <= FULL_THRESHOLD_MM -> rojo inmediato (lleno / obstaculo a 10 cm o menos)
+//   >  FULL_THRESHOLD_MM -> verde inmediato (vacio)
+//   0                    -> rojo intermitente (sin lectura valida)
 void node_led_update(uint16_t distance_mm);
 
 #endif

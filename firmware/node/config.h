@@ -68,7 +68,10 @@
 #define GPS_RX          16
 #define GPS_TX          17
 
-// LEDs indicadores (montaje con logica invertida: LOW = encendido)
+// LEDs indicadores.
+// 1 = HIGH enciende (montaje actual: asi cumple la logica rojo/verde).
+// 0 = LOW enciende (logica invertida, por si cambias el cableado).
+#define LED_ACTIVE_HIGH 1
 #define LED_ROJO        25  // Tanque lleno
 #define LED_VERDE       2   // Tanque disponible
 #define LED_AZUL        15  // LoRa conectado/funcionando
@@ -76,12 +79,17 @@
 // Nivel del contenedor: sensor en la tapa, 1000 mm hasta el fondo cuando esta
 // vacio y 100 mm cuando esta lleno.
 //   fill% = (ALTURA - distancia) / (ALTURA - LLENO) * 100
-// Criterio del LED (solo dos estados, sin intermitentes de nivel):
-//   distancia >  100 mm -> verde (sensor lejos / contenedor vacio)
-//   distancia <= 100 mm -> rojo fijo (sensor a 10 cm o menos / lleno)
+// Criterio SIMPLE e inmediato del LED (sin histéresis ni debounce):
+//   distancia <= 100 mm -> rojo fijo (lleno / obstaculo cerca)
+//   distancia >  100 mm -> verde fijo (vacio)
+//   0 (sin lectura)     -> rojo intermitente, nunca verde
 #define NIVEL_ALTURA_MM       1000
 #define NIVEL_LLENO_MM         100
-#define FULL_THRESHOLD_MM      100  // 10 cm
+#define FULL_THRESHOLD_MM      100  // 10 cm: umbral unico
+
+// Un timeout aislado no cambia el LED; solo se declara "sin lectura" si falla
+// de forma persistente.
+#define TOF_INVALID_TIMEOUT_MS 1500UL
 
 // Tiempos
 #define SEND_INTERVAL   30000

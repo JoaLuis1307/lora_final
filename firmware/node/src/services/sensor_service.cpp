@@ -63,48 +63,69 @@ static uint16_t tof_corrected_mm(uint16_t raw_mm) {
   return (uint16_t)corrected;
 }
 
-uint16_t sensor_level_distance_mm() {
-  // Sin cache: node_led_update() debe ver el cambio del TOF en el mismo loop.
-  if (sensor_enabled[SENSOR_TOF] && sensor_healthy[SENSOR_TOF]) {
-    uint16_t tof_val = 0;
-    if (tof_read(tof_val) && tof_val > 0) return tof_corrected_mm(tof_val);
-    // Muy cerca del minimo del VL53L0X: tof_read() lo rechaza, pero el LED
-    // debe marcar rojo, no verde como si el sensor viera el fondo.
-    if (tof_is_too_close()) return 1;
+// Respuesta inmediata: se usa la lectura nueva directamente, sin mediana ni
+// debounce. Solo se conserva la ultima lectura valida durante un timeout corto
+// para que un pico aislado no encienda el parpadeo de "sin lectura".
+static unsigned long tof_last_valid_ms = 0;
+static uint16_t tof_last_good_mm = 0;
+
+static uint16_t tof_filtered_mm() {
+  unsigned long now = millis();
+
+  if (!sensor_enabled[SENSOR_TOF] || !sensor_healthy[SENSOR_TOF]) {
+    tof_last_valid_ms = 0;
+    tof_last_good_mm = 0;
+    return 0;
   }
-#if ULTRASONIC_ENABLE
-  if (sensor_enabled[SENSOR_ULTRA] && sensor_healthy[SENSOR_ULTRA]) {
-    float cm = ultra_read_cm();
-    if (cm > 0.0f) {
-      float mm = cm * 10.0f;
-      if (mm > 65535.0f) mm = 65535.0f;
-      return (uint16_t)mm;
-    }
+
+  uint16_t raw = 0;
+  bool valid = tof_read(raw) && raw > 0;
+  bool too_close = !valid && tof_is_too_close();
+
+  if (valid || too_close) {
+    tof_last_valid_ms = now;
+    // Crudo real (p. ej. 9 mm), sin valores ficticios.
+    tof_last_good_mm = tof_corrected_mm(raw);
+    return tof_last_good_mm;
   }
-#endif
+
+  if (tof_last_good_mm > 0 && (now - tof_last_valid_ms) <= TOF_INVALID_TIMEOUT_MS) {
+    return tof_last_good_mm;
+  }
+  tof_last_good_mm = 0;
   return 0;
+}
+
+uint16_t sensor_level_distance_mm() {
+  // Solo el VL53L0X manda el nivel por ahora. HC-SR04 e IR quedan fuera aunque
+  // se activen por NVS: no deben interferir con el LED ni con el reporte.
+  // Sin cache: node_led_update() ve el cambio filtrado en el mismo loop.
+  return tof_filtered_mm();
 }
 
 bool sensor_calibrate_tof_offset(uint16_t& raw_mm, int& offset_mm) {
   if (!sensor_enabled[SENSOR_TOF] || !sensor_healthy[SENSOR_TOF]) return false;
 
-  // Promedio de 3 lecturas reales para no calibrar con un pico de ruido.
-  uint32_t sum = 0;
+  // Mediana de 3 lecturas reales: un pico aislado no debe fijar el offset.
+  uint16_t v[3];
   int samples = 0;
   for (int i = 0; i < 3; i++) {
-    uint16_t v = 0;
-    if (tof_read(v) && v > 0) {
-      sum += v;
-      samples++;
-    }
+    uint16_t x = 0;
+    if (tof_read(x) && x > 0) v[samples++] = x;
   }
   if (samples == 0) return false;
+  for (int i = 1; i < samples; i++) {
+    uint16_t key = v[i];
+    int j = i - 1;
+    while (j >= 0 && v[j] > key) { v[j + 1] = v[j]; j--; }
+    v[j + 1] = key;
+  }
+  uint16_t med = v[samples / 2];
 
-  uint16_t avg = (uint16_t)((sum + samples / 2) / samples);
-  long off = (long)avg - FULL_THRESHOLD_MM;
+  long off = (long)med - FULL_THRESHOLD_MM;
   if (off < TOF_OFFSET_MIN_MM || off > TOF_OFFSET_MAX_MM) return false;
 
-  raw_mm = avg;
+  raw_mm = med;
   offset_mm = (int)off;
   return true;
 }
@@ -228,14 +249,9 @@ SensorData sensor_read_all() {
     d.obstacle = ir_obstacle_detected();
   }
 
-  if (sensor_enabled[SENSOR_TOF] && sensor_healthy[SENSOR_TOF]) {
-    uint16_t tof_val = 0;
-    if (tof_read(tof_val)) {
-      d.tof_mm = tof_corrected_mm(tof_val);
-    } else if (tof_is_too_close()) {
-      d.tof_mm = 1;
-    }
-  }
+  // Misma señal filtrada que usa el LED, para que payload y web no contradigan
+  // al indicador. No hace una segunda lectura I2C: reutiliza la ventana.
+  d.tof_mm = tof_filtered_mm();
 
   if (sensor_enabled[SENSOR_GPS] && sensor_healthy[SENSOR_GPS]) {
     // age() evita reenviar coordenadas viejas si el GPS pierde la senal.

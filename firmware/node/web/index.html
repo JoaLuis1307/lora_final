@@ -368,8 +368,8 @@ input:checked + .slider:before{transform:translateX(20px)}
           <div class="card-body" style="padding:10px 18px">
             <div class="toggle-row"><span class="toggle-label">Bateria / INA219</span><label class="switch"><input type="checkbox" id="sw0" onchange="toggleSensor(0,this.checked)"><span class="slider"></span></label></div>
             <div class="toggle-row"><span class="toggle-label">Calidad Aire MQ-135</span><label class="switch"><input type="checkbox" id="sw1" onchange="toggleSensor(1,this.checked)"><span class="slider"></span></label></div>
-            <div class="toggle-row"><span class="toggle-label">Nivel / HC-SR04</span><label class="switch"><input type="checkbox" id="sw2" onchange="toggleSensor(2,this.checked)"><span class="slider"></span></label></div>
-            <div class="toggle-row"><span class="toggle-label">Obstaculo HW-201</span><label class="switch"><input type="checkbox" id="sw3" onchange="toggleSensor(3,this.checked)"><span class="slider"></span></label></div>
+            <div class="toggle-row"><span class="toggle-label">Nivel / HC-SR04 <span style="color:#94a3b8;font-size:10.5px">(forzado OFF)</span></span><label class="switch"><input type="checkbox" id="sw2" disabled><span class="slider"></span></label></div>
+            <div class="toggle-row"><span class="toggle-label">Obstaculo HW-201 <span style="color:#94a3b8;font-size:10.5px">(forzado OFF)</span></span><label class="switch"><input type="checkbox" id="sw3" disabled><span class="slider"></span></label></div>
             <div class="toggle-row"><span class="toggle-label">Laser VL53L0X ToF</span><label class="switch"><input type="checkbox" id="sw4" onchange="toggleSensor(4,this.checked)"><span class="slider"></span></label></div>
             <div class="toggle-row"><span class="toggle-label">GPS NEO-6M</span><label class="switch"><input type="checkbox" id="sw5" onchange="toggleSensor(5,this.checked)"><span class="slider"></span></label></div>
           </div>
@@ -421,7 +421,7 @@ input:checked + .slider:before{transform:translateX(20px)}
             </div>
             <div class="sensor-card">
               <div class="sensor-head"><span class="sensor-icon ok" id="sh4"></span><span class="sensor-name">Laser ToF</span></div>
-              <div class="sensor-body"><div class="sensor-val" id="s_tof">-- cm</div><div class="sensor-sub">VL53L0X Tiempo de Vuelo</div></div>
+              <div class="sensor-body"><div class="sensor-val" id="s_tof">-- cm</div><div class="sensor-sub">VL53L0X Tiempo de Vuelo</div><div class="sensor-sub" id="s_tof_state" style="font-weight:700;color:var(--muted)">Nivel: --</div></div>
             </div>
             <div class="sensor-card">
               <div class="sensor-head"><span class="sensor-icon ok" id="sh5"></span><span class="sensor-name">Posicion GPS</span></div>
@@ -447,19 +447,21 @@ input:checked + .slider:before{transform:translateX(20px)}
         <div class="card-head">Calibracion del Sensor Laser ToF (VL53L0X)</div>
         <div class="card-body">
           <div class="stats" style="margin-bottom:12px">
-            <div class="stat"><div class="val" id="ct_raw">-- mm</div><div class="lbl">Lectura cruda</div></div>
-            <div class="stat"><div class="val" id="ct_corr">-- mm</div><div class="lbl">Distancia usada por LEDs</div></div>
-            <div class="stat"><div class="val" id="ct_off">0 mm</div><div class="lbl">Offset guardado</div></div>
-            <div class="stat"><div class="val" id="ct_thr">100 mm</div><div class="lbl">Umbral rojo (10 cm)</div></div>
+            <div class="stat"><div class="val" id="ct_raw">-- cm</div><div class="lbl">Ultima lectura cruda</div></div>
+            <div class="stat"><div class="val" id="ct_corr">-- cm</div><div class="lbl">Distancia filtrada</div></div>
+            <div class="stat"><div class="val" id="ct_off">0.0 cm</div><div class="lbl">Offset guardado</div></div>
+            <div class="stat"><div class="val" id="ct_thr">10.0 cm</div><div class="lbl">Umbral único</div></div>
           </div>
           <p style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:6px">
-            Coloque un objeto o pared a <b>10 cm</b> del sensor y pulse <b>Calibrar aqui</b>. El nodo guardara el offset en NVS para que esa posicion valga exactamente <b>100 mm</b>: ahi el LED se pone rojo; mas lejos, verde.
+            Coloque un objeto o pared a <b>10 cm</b> del sensor y pulse <b>Calibrar aqui</b>. El nodo guardara el offset en NVS para que esa posicion valga exactamente <b>10.0 cm</b>.
           </p>
-          <div class="help" style="margin-bottom:14px">Contenedor de 1 m: vacio ≈ 1000 mm, lleno ≤ 100 mm. El offset nunca puede hacer que 10 cm se vuelva verde.</div>
+          <div class="help" style="margin-bottom:14px">
+            Respuesta inmediata: obstáculo a <b>10.0 cm o menos</b> = lleno (rojo); más lejos = vacío (verde). Sin lectura, rojo intermitente. El offset nunca puede hacer que 10 cm se vuelva verde.
+          </div>
           <div class="fg" style="max-width:280px;margin-bottom:10px">
-            <label>Offset manual (mm)</label>
-            <input id="ct_off_input" type="number" min="-2000" max="2000" step="1" value="0">
-            <div class="help">distancia usada = lectura cruda - offset</div>
+            <label>Offset manual (cm)</label>
+            <input id="ct_off_input" type="number" min="-200" max="200" step="0.1" value="0">
+            <div class="help">distancia usada = lectura cruda - offset (NVS guarda mm)</div>
           </div>
           <div class="actions" style="margin-top:0">
             <button class="btn btn-primary" onclick="calibrateTof()">Calibrar aqui (10 cm)</button>
@@ -1231,7 +1233,8 @@ function upd(d){
   if($('tsa'))$('tsa').textContent=(d.sensors_enabled||6)+' de 6';
 
   if(d.sensor_mask!=null){
-    for(var i=0;i<6;i++){var sw=$('sw'+i);if(sw)sw.checked=!!(d.sensor_mask&(1<<i));}
+    // HC-SR04 (2) e IR (3) estan forzados OFF por firmware: solo TOF manda el nivel.
+    for(var i=0;i<6;i++){var sw=$('sw'+i);if(sw)sw.checked=(i===2||i===3)?false:!!(d.sensor_mask&(1<<i));}
   }
 
   if($('nd_lora_st')){
@@ -1283,6 +1286,13 @@ function upds(d){
   sv('s_ir',d.ir_obstacle!=null?(d.ir_obstacle?'Detectado':'Libre'):'--','');
   sv('s_tof',d.tof_cm!=null?d.tof_cm.toFixed(1):'--','cm');
   if(d.tof_cm!=null)pushNH(nhist.tof,d.tof_cm);
+  // Indicador de nivel: mismo umbral unico que los LEDs (<=10 cm = lleno).
+  var st=$('s_tof_state');
+  if(st){
+    if(d.tof_enabled===false||d.tof_cm==null){st.textContent='Nivel: SIN LECTURA';st.style.color='#b91c1c';}
+    else if(d.tof_cm<=10.0){st.textContent='Nivel: LLENO (rojo)';st.style.color='#dc2626';}
+    else{st.textContent='Nivel: VACIO (verde)';st.style.color='#16a34a';}
+  }
   updTofCal(d);
 
   if($('nch2_val'))$('nch2_val').innerHTML='Ultrasonido: <b>'+(d.ultrasonic_cm!=null?d.ultrasonic_cm.toFixed(1):'--')+' cm</b> · ToF: <b>'+(d.tof_cm!=null?d.tof_cm.toFixed(1):'--')+' cm</b>';
@@ -1336,10 +1346,12 @@ function pollRadio(){_fetch('/api/lora_radio').then(function(r){return r.json()}
 
 function updTofCal(d){
   var off=d.tof_enabled===false;
-  if($('ct_raw'))$('ct_raw').textContent=off?'DESACTIVADO':(d.tof_raw_mm!=null?d.tof_raw_mm+' mm':'-- mm');
-  if($('ct_corr'))$('ct_corr').textContent=off?'-- mm':(d.tof_cm!=null?(d.tof_cm*10).toFixed(0)+' mm':'-- mm');
-  if($('ct_off'))$('ct_off').textContent=(d.tof_offset_mm!=null?d.tof_offset_mm:'--')+' mm';
-  if($('ct_thr'))$('ct_thr').textContent=(d.tof_threshold_mm!=null?d.tof_threshold_mm:100)+' mm';
+  // El firmware trabaja en mm; la lectura se muestra en cm con 1 decimal.
+  var cm=function(mm){return (mm/10).toFixed(1)+' cm';};
+  if($('ct_raw'))$('ct_raw').textContent=off?'DESACTIVADO':(d.tof_raw_mm!=null?cm(d.tof_raw_mm):'-- cm');
+  if($('ct_corr'))$('ct_corr').textContent=off?'-- cm':(d.tof_cm!=null?d.tof_cm.toFixed(1)+' cm':'-- cm');
+  if($('ct_off'))$('ct_off').textContent=(d.tof_offset_mm!=null?cm(d.tof_offset_mm):'-- cm');
+  if($('ct_thr'))$('ct_thr').textContent=cm(d.tof_threshold_mm!=null?d.tof_threshold_mm:100);
 }
 
 function setTofMsg(txt,bad){
@@ -1357,7 +1369,7 @@ async function calibrateTof(){
   try{
     var d=await postTofConfig({tof_calibrate:true});
     if(d.ok){
-      setTofMsg('OK: crudo '+d.raw_mm+' mm -> offset '+d.offset_mm+' mm. Umbral '+d.threshold_mm+' mm.',false);
+      setTofMsg('OK: crudo '+(d.raw_mm/10).toFixed(1)+' cm -> offset '+(d.offset_mm/10).toFixed(1)+' cm. Umbral '+(d.threshold_mm/10).toFixed(1)+' cm.',false);
       toast('TOF calibrado y guardado en NVS','success');
       loadCfg();pollSensors();
     }else{
@@ -1369,11 +1381,12 @@ async function calibrateTof(){
 
 async function saveTofOffset(){
   var el=$('ct_off_input');
-  var off=el?parseInt(el.value,10):0;
-  if(isNaN(off)||off<-2000||off>2000){setTofMsg('El offset debe estar entre -2000 y 2000 mm',true);return;}
+  var off_cm=el?parseFloat(el.value):0;
+  if(isNaN(off_cm)||off_cm<-200||off_cm>200){setTofMsg('El offset debe estar entre -200 y 200 cm',true);return;}
+  var off_mm=Math.round(off_cm*10);
   try{
-    var d=await postTofConfig({tof_offset_mm:off});
-    if(d.ok){setTofMsg('Offset '+off+' mm guardado en NVS.',false);toast('Offset TOF guardado','success');loadCfg();pollSensors();}
+    var d=await postTofConfig({tof_offset_mm:off_mm});
+    if(d.ok){setTofMsg('Offset '+off_cm.toFixed(1)+' cm guardado en NVS.',false);toast('Offset TOF guardado','success');loadCfg();pollSensors();}
     else setTofMsg('ERROR: '+(d.error||'No se pudo guardar'),true);
   }catch(e){setTofMsg('ERROR: sin respuesta del nodo',true);}
 }
@@ -1381,7 +1394,7 @@ async function saveTofOffset(){
 async function resetTofOffset(){
   try{
     var d=await postTofConfig({tof_offset_mm:0});
-    if(d.ok){setTofMsg('Calibracion eliminada (offset 0 mm).',false);toast('Calibracion TOF eliminada','info');loadCfg();pollSensors();}
+    if(d.ok){setTofMsg('Calibracion eliminada (offset 0.0 cm).',false);toast('Calibracion TOF eliminada','info');loadCfg();pollSensors();}
     else setTofMsg('ERROR: '+(d.error||'No se pudo guardar'),true);
   }catch(e){setTofMsg('ERROR: sin respuesta del nodo',true);}
 }
@@ -1403,7 +1416,7 @@ async function loadCfg(){
     if($('capc'))$('capc').value=d.ap_ch||1;
     if($('capm'))$('capm').value=d.ap_max||4;
     if($('cadu')&&d.admin_user)$('cadu').value=d.admin_user;
-    if($('ct_off_input')&&d.tof_offset_mm!=null)$('ct_off_input').value=d.tof_offset_mm;
+    if($('ct_off_input')&&d.tof_offset_mm!=null)$('ct_off_input').value=(d.tof_offset_mm/10).toFixed(1);
   }catch(e){}
 }
 
@@ -1473,7 +1486,13 @@ async function saveLora(){
 
 async function toggleSensor(idx,en){
   var c={sensor_mask:0};
-  for(var i=0;i<6;i++){c.sensor_mask|=(($('sw'+i).checked||(i===idx&&en))?1:0)<<i;}
+  // Nunca activar HC-SR04 (2) ni IR (3): el nivel depende solo del VL53L0X.
+  for(var i=0;i<6;i++){
+    var sw=$('sw'+i);
+    var on=(i===2||i===3)?false:!!(sw&&sw.checked);
+    if(i===idx&&i!==2&&i!==3)on=en;
+    c.sensor_mask|=(on?1:0)<<i;
+  }
   try{
     var r=await _fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)});
     var d=await r.json();
