@@ -18,6 +18,20 @@ export interface Device {
 }
 
 export const deviceService = {
+  async getControl(deviceId: string): Promise<any> {
+    const response = await fetch(`${API_URL}/devices/${encodeURIComponent(deviceId)}/control`);
+    if (!response.ok) throw new Error('No se pudo consultar el control remoto');
+    return response.json();
+  },
+
+  async sendCommand(deviceId: string, cmd: string, value?: number): Promise<{ message: string }> {
+    const response = await fetch(`${API_URL}/devices/${encodeURIComponent(deviceId)}/command`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd, value }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || data.error || 'No se pudo publicar el comando');
+    return data;
+  },
   async getDevices(): Promise<Device[]> {
     const response = await fetch(`${API_URL}/devices`);
     if (!response.ok) throw new Error('Failed to fetch devices');

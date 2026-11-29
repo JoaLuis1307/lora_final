@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { deviceService, Device } from '../services/deviceService';
+import DeviceControl from '../components/DeviceControl';
 import { mapService, MapPoint } from '../services/mapService';
 import { getWsUrl } from '../services/config';
 import {
@@ -1985,6 +1986,7 @@ const Devices: React.FC = () => {
                 }}
               />
             </Box>
+            {isEditMode && selectedDeviceData.registered !== false && <DeviceControl key={selectedDeviceData.device_id} device={devices.find(d => d.device_id === selectedDeviceData.device_id) || selectedDeviceData} />}
           </DialogContent>
           <DialogActions sx={{ p: 3, pt: 1, gap: 1 }}>
             <Button 

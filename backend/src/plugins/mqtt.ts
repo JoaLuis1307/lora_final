@@ -2,12 +2,14 @@ import fp from 'fastify-plugin';
 import { FastifyPluginAsync } from 'fastify';
 import * as mqtt from 'mqtt';
 import { config } from '../config/env';
+import { DeviceControlStore, validMqttId } from '../modules/devices/device-control';
 
 declare module 'fastify' {
   interface FastifyInstance {
     mqtt: {
       client: mqtt.MqttClient | null;
       isConnected: () => boolean;
+      control: DeviceControlStore;
       publishCommand: (gatewayId: string, nodeId: string | null, commandObj: Record<string, any>) => boolean;
     };
   }
@@ -15,6 +17,7 @@ declare module 'fastify' {
 
 const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
   let client: mqtt.MqttClient | null = null;
+  const control = new DeviceControlStore();
 
   fastify.log.info(`[MQTT] Intentando conectar al broker en: ${config.mqtt.broker}:${config.mqtt.port}`);
 
@@ -44,6 +47,8 @@ const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
         if (err) fastify.log.error(`[MQTT] Error suscribiendo a estado: ${err}`);
         else fastify.log.info('[MQTT] Suscrito a: lora/+/status');
       });
+      client?.subscribe('lora/+/+/ack');
+      client?.subscribe(['lora/+/info', 'lora/+/stats']);
 
       client?.subscribe('fleet/+/telemetry', (err) => {
         if (err) fastify.log.error(`[MQTT] Error suscribiendo a telemetría de flota: ${err}`);
@@ -59,6 +64,12 @@ const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
     //   4. Gateway-wrapped value:  {"value":"N7,P364,..."}
     const COMPACT_KEY_MAP: Record<string, string> = {
       P:    'sequence',
+      PV: 'protocol_version',
+      IV: 'report_interval_ms',
+      SID: 'session',
+      SL: 'sleeping',
+      UH: 'device_uid_high',
+      UL: 'device_uid_low',
       T:    'temperature',
       H:    'humidity',
       AQ:   'air_quality',
@@ -134,20 +145,36 @@ const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
         const topicParts = topic.split('/');
         
         // 1. Gateway Status Packet: lora/{gateway}/status
-        if (topicParts.length === 3 && topicParts[2] === 'status') {
+        if (topicParts[0] === 'lora' && topicParts.length === 3 && topicParts[2] === 'status') {
           const gatewayId = topicParts[1];
+          try {
+            const status = JSON.parse(payloadStr);
+            if (status && typeof status === 'object' && !Array.isArray(status)) control.observe(gatewayId, null, status);
+          } catch { /* Legacy plain-text status remains supported below. */ }
           // We will delegate to a service or inject it
           // To decouple, we fetch the service inside the handler
           const { devicesService } = await import('../modules/devices/devices.service');
           await devicesService.updateGatewayStatus(fastify, gatewayId, payloadStr);
         }
         
+        else if (topicParts[0] === 'lora' && topicParts.length === 3 && ['info', 'stats'].includes(topicParts[2])) {
+          const data = JSON.parse(payloadStr);
+          if (data && typeof data === 'object' && !Array.isArray(data)) control.observe(topicParts[1], null, data);
+        }
         // 2. Node Telemetry Packet: lora/{gateway}/{node}/telemetry
         // Uses parseLoraPayload() to handle raw CSV, node-prefixed CSV, wrapped {"value":...} or pure JSON
-        else if (topicParts.length === 4 && topicParts[3] === 'telemetry') {
+        else if (topicParts[0] === 'lora' && topicParts.length === 4 && topicParts[3] === 'ack') {
+          const data = JSON.parse(payloadStr);
+          if (!data || Array.isArray(data) || typeof data !== 'object') return;
+          control.observe(topicParts[1], topicParts[2], data, true);
+          fastify.broadcast({ event: 'command_update', gateway_id: topicParts[1], device_id: topicParts[2], data });
+        }
+        else if (topicParts[0] === 'lora' && topicParts.length === 4 && topicParts[3] === 'telemetry') {
           const gatewayId = topicParts[1];
           const nodeId = topicParts[2];
           const data = parseLoraPayload(payloadStr);
+          if (!data || Array.isArray(data) || typeof data !== 'object' || data.crc_ok === 0) return;
+          control.observe(gatewayId, nodeId, data);
           const { telemetryService } = await import('../modules/telemetry/telemetry.service');
           await telemetryService.processNodeTelemetry(fastify, nodeId, data, gatewayId);
         }
@@ -209,6 +236,7 @@ const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
 
   // Define helper to publish command
   const publishCommand = (gatewayId: string, nodeId: string | null, commandObj: Record<string, any>): boolean => {
+    if (!validMqttId(gatewayId) || (nodeId !== null && !validMqttId(nodeId))) return false;
     if (!client || !client.connected) {
       fastify.log.warn('[MQTT] No se pueden enviar comandos, cliente MQTT desconectado.');
       return false;
@@ -227,6 +255,7 @@ const mqttPlugin: FastifyPluginAsync = fp(async (fastify, opts) => {
 
   fastify.decorate('mqtt', {
     client,
+    control,
     isConnected: () => Boolean(client?.connected),
     publishCommand,
   });

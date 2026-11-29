@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyPluginOptions } from 'fastify';
 import { Device, MapPoint, RouteData } from '../../db/db';
 import { devicesService } from './devices.service';
+import { buildFirmwareCommand, validMqttId } from './device-control';
 import { 
   createDeviceSchema, 
   updateDeviceSchema, 
@@ -44,9 +45,9 @@ export async function devicesRoutes(fastify: FastifyInstance, options: FastifyPl
       const newDevice = await devicesService.saveDevice(fastify, deviceData);
       
       // If registering a node, attempt to send a ping command through MQTT
-      if (newDevice.type?.toLowerCase() === 'nodo sensor') {
-        const gatewayId = newDevice.gateway_id || 'gateway_01';
-        fastify.mqtt.publishCommand(gatewayId, newDevice.device_id, { cmd: 'ping' });
+      if (newDevice.type?.toLowerCase() === 'nodo sensor' && validMqttId(newDevice.gateway_id)) {
+        const observed = fastify.mqtt.control.get(newDevice.gateway_id, newDevice.device_id);
+        fastify.mqtt.publishCommand(observed.gateway_id || newDevice.gateway_id, observed.node_id || newDevice.device_id, { cmd: 'ping' });
       }
 
       return reply.status(201).send(newDevice);
@@ -64,14 +65,6 @@ export async function devicesRoutes(fastify: FastifyInstance, options: FastifyPl
 
       const updatedDevice = await devicesService.updateDevice(fastify, deviceId, updates);
       
-      // If updating interval via frontend, transmit through the node's gateway.
-      if (updates.status === 'Configuring') {
-        const devices = await devicesService.getDevices(fastify);
-        const device = devices.find(d => d.device_id.toLowerCase() === deviceId.toLowerCase());
-        const gatewayId = updates.gateway_id || device?.gateway_id || 'gateway_01';
-        fastify.mqtt.publishCommand(gatewayId, deviceId, { cmd: 'request' });
-      }
-
       return updatedDevice;
     } catch (error: any) {
       request.log.error(`Error updating device ${request.params}:`, error);
@@ -95,19 +88,27 @@ export async function devicesRoutes(fastify: FastifyInstance, options: FastifyPl
   fastify.post('/devices/:deviceId/command', async (request, reply) => {
     try {
       const { deviceId } = request.params as { deviceId: string };
-      const body = request.body as { cmd: string; value?: any; gateway_id?: string };
+      const body = request.body as { cmd: string; value?: any; gateway_id?: string } | null;
 
-      if (!body.cmd) {
+      if (!body || !body.cmd || !validMqttId(deviceId)) {
         return reply.status(400).send({ error: 'Bad Request', message: 'cmd is required in body' });
       }
 
       const devices = await devicesService.getDevices(fastify);
       const device = devices.find(d => d.device_id.toLowerCase() === deviceId.toLowerCase());
-      const gatewayId = body.gateway_id || device?.gateway_id || 'gateway_01';
-      const success = fastify.mqtt.publishCommand(gatewayId, deviceId, { cmd: body.cmd, value: body.value });
+      if (!device) return reply.status(404).send({ message: 'Dispositivo no registrado en el sistema' });
+      const isGateway = device.type?.toLowerCase() === 'gateway';
+      const gatewayId = isGateway ? device.device_id : device.gateway_id;
+      if (!validMqttId(gatewayId) || (body.gateway_id && body.gateway_id.toLowerCase() !== gatewayId.toLowerCase()))
+        return reply.status(400).send({ message: 'Asocie el nodo a su gateway antes de enviar comandos' });
+      let command: Record<string, unknown>;
+      try { command = buildFirmwareCommand(body, isGateway); }
+      catch (error: any) { return reply.status(400).send({ message: error.message }); }
+      const observed = fastify.mqtt.control.get(gatewayId, isGateway ? null : device.device_id);
+      const success = fastify.mqtt.publishCommand(observed.gateway_id || gatewayId, isGateway ? null : observed.node_id || device.device_id, command);
 
       if (success) {
-        return { success: true, message: `Command '${body.cmd}' dispatched to device ${deviceId} via ${gatewayId}` };
+        return reply.status(202).send({ success: true, status: 'published', message: 'Comando publicado. Espere la confirmación del gateway/nodo.' });
       } else {
         return reply.status(503).send({ error: 'Service Unavailable', message: 'MQTT client is disconnected' });
       }
@@ -115,6 +116,18 @@ export async function devicesRoutes(fastify: FastifyInstance, options: FastifyPl
       request.log.error('Error dispatching device command:', error);
       return reply.status(500).send({ error: 'Failed to dispatch command', message: error.message });
     }
+  });
+
+  fastify.get('/devices/:deviceId/control', async (request, reply) => {
+    const { deviceId } = request.params as { deviceId: string };
+    const devices = await devicesService.getDevices(fastify);
+    const device = devices.find(d => d.device_id.toLowerCase() === deviceId.toLowerCase());
+    if (!device) return reply.status(404).send({ message: 'Dispositivo no encontrado' });
+    const gateway = device.type?.toLowerCase() === 'gateway';
+    return {
+      mqtt_connected: fastify.mqtt.isConnected(),
+      ...fastify.mqtt.control.get(gateway ? device.device_id : device.gateway_id || '', gateway ? null : device.device_id),
+    };
   });
 
   // ============================================================
