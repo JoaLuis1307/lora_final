@@ -3,13 +3,13 @@ import { FastifyPluginAsync } from 'fastify';
 import { devicesService } from '../modules/devices/devices.service';
 
 const watchdogPlugin: FastifyPluginAsync = fp(async (fastify) => {
-  // Check inactivity every 10 seconds
-  const CHECK_INTERVAL_MS = 10000;
+  // Check inactivity every 5 seconds (demo: faster visual feedback).
+  const CHECK_INTERVAL_MS = 5000;
   
   // Timeout thresholds
-  // The node reports every 30s and adds up to 3s of jitter. Allow two
-  // missed reports before declaring a real outage.
-  const NODE_TIMEOUT_MS = 90000;
+  // El nodo reporta cada 30 s (+jitter de hasta 3 s). 70 s tolera un
+  // reporte perdido (2 gaps <= 66 s) sin marcar Offline por flapping.
+  const NODE_TIMEOUT_MS = 70000;
   const GATEWAY_TIMEOUT_MS = 120000;
 
   const checkInactivity = async () => {

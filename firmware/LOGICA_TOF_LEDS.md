@@ -193,7 +193,7 @@ El gateway parsea `TOF → tof_cm` y `FL → fill_pct` (`firmware/gateway/src/se
 | Backend | `backend/src/config/thresholds.ts` (misma fórmula, usada como fallback) |
 | Dashboard | `web_app/src/config/container.ts` + `getFillPercentage()` (sin `localStorage`) |
 
-> En el VPS, tras el despliegue, N3 debe estar en la **whitelist del portal del gateway**; si no, el gateway almacena el paquete pero no publica MQTT y el dashboard lo ve Offline a los 90 s.
+> En el VPS, tras el despliegue, N3 debe estar en la **whitelist del portal del gateway**; si no, el gateway almacena el paquete pero no publica MQTT y el watchdog lo ve Offline en ~70–75 s.
 
 ---
 
