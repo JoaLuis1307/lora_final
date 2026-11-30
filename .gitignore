@@ -84,3 +84,6 @@ build/
 
 # --- Antigravity CLI IDE Cache ---
 .antigravitycli/
+
+# --- Copias de seguridad locales (no subir a Git) ---
+BACKUP_VPS_*/
