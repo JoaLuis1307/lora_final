@@ -31,24 +31,35 @@ Guía corta y copy/paste. Fuente: revisión real de `root@179.197.88.129` el 202
 
 ## 1. Preparar la VPS nueva (una sola vez)
 
+> **Importante (Ubuntu 26.04):** `apt install docker-compose-plugin` de los repositorios de Ubuntu falla con `Unable to locate package docker-compose-plugin`. Instalar Docker desde el repositorio oficial, tal como se hizo en `179.236.94.4`:
+
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y git curl ca-certificates docker.io docker-compose-plugin
+sudo apt install -y ca-certificates curl gnupg git fail2ban ufw
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt update -y
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo systemctl enable --now docker
-sudo apt install -y fail2ban && sudo systemctl enable --now fail2ban
+sudo systemctl enable --now fail2ban
+docker --version && docker compose version
 ```
 
-Si vas a usar UFW, abre solo lo necesario:
+Abre solo lo necesario en el firewall (incluye 443 por si luego pones HTTPS):
 
 ```bash
 sudo ufw allow 22/tcp
 sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
 sudo ufw allow 1883/tcp
 sudo ufw allow 3001/tcp
-sudo ufw enable
+sudo ufw --force enable
+sudo ufw status verbose
 ```
 
-> En la VPS revisada UFW está inactivo y fail2ban activo. No hace falta activar UFW si tu proveedor ya filtra.
+> En la VPS principal `179.197.88.129` UFW está inactivo y fail2ban activo. En la VPS redundante `179.236.94.4` UFW quedó activo con esas reglas. No hace falta activar UFW si tu proveedor ya filtra, pero no duele.
 
 ---
 
@@ -214,8 +225,73 @@ sudo docker compose start influxdb
 
 - Las credenciales de Postgres, Influx y JWT están **en claro en `docker-compose.yml`** (versionado). Cámbialas antes de exponer la VPS públicamente.
 - MQTT va por **1883 sin TLS y con `allow_anonymous true`**. Migrar a 8883 con `password_file` es recomendable.
-- No hay dominio ni HTTPS; el dashboard se sirve por `http://IP`. WebSocket usa `ws://` en consecuencia.
+- El dominio `sancamilo.joastream.com` apunta a la VPS redundante (`179.236.94.4`) en modo **DNS only**, así que **no hay HTTPS todavía**: se sirve por `http://` y el WebSocket usa `ws://`. Para TLS hace falta proxy/Certbot y cambiar el registro a *Proxied* o emitir certificado.
 - La contraseña de root **no está en ningún archivo del repo ni del backup**.
+
+---
+
+## 11. Despliegue redundante ya realizado (2026-11-30)
+
+**`http://sancamilo.joastream.com` → `179.236.94.4` (registro A, DNS only).** Verificado: HTTP 200 y los 5 dispositivos se consultan por la API del dominio.
+
+### Lo que se hizo en la VPS redundante
+
+1. Ubuntu 26.04.1 limpia (`srv2218010`, 96 G disco, 7.7 Gi RAM).
+2. Docker CE **29.10.1** + Compose **v5.8.1** desde el repo oficial (paso 1 de esta guía), fail2ban y UFW activos (`22,80,443,1883,3001/tcp`).
+3. `git clone https://github.com/JoaLuis1307/lora_final.git /opt/ecolora` → HEAD `9a34fd7`.
+4. Restauración del snapshot de la principal: `pg_restore` de `BACKUP_VPS_179-197-88-129/db/iot_db.dump` → **5 devices, 15.496 telemetrías, 3 map points**.
+5. `./scripts/deploy.sh` → 5 contenedores **healthy** (db, mqtt, influxdb, backend, frontend).
+6. **Puente MQTT** para que no sea solo una copia fría: el Mosquitto de esta VPS se suscribe al broker principal (`179.197.88.129:1883`) y recibe `lora/#` en vivo; los comandos `lora/+/+/command` publicados aquí se reenvían al principal.
+
+### Archivos locales del puente (NO están en Git)
+
+En `/opt/ecolora` de la VPS redundante:
+
+| Archivo | Contenido |
+|---------|-----------|
+| `docker-compose.override.yml` | Reemplaza el montaje de `mosquitto.conf` por `mosquitto/mosquitto.redundant.conf`. Compose lo carga automáticamente. |
+| `mosquitto/mosquitto.redundant.conf` | Config original + bloque `connection bridge_to_primary`. |
+
+> Si se clona el repo de cero en otra VPS, hay que volver a crear esos dos archivos; `./scripts/deploy.sh` (git pull) **no los borra** porque son untracked/ignorados. El VPS principal no los tiene, así que no se puede implementar un bucle de puente.
+
+Bloque añadido (Mosquitto 2.0 **no** acepta `retry_interval` ni `keepalive`):
+
+```conf
+connection bridge_to_primary
+address 179.197.88.129:1883
+clientid ecolora_redundant_bridge
+bridge_protocol_version mqttv311
+topic lora/# in
+topic lora/+/+/command out
+```
+
+### Verificación del puente
+
+```bash
+cd /opt/ecolora
+docker compose logs --tail 20 mqtt | grep bridge
+# Debe decir: Connecting bridge bridge_to_primary (179.197.88.129:1883)
+
+# Prueba extremo a extremo (tópico inocuo, no consumido por el backend):
+docker compose exec -T mqtt mosquitto_sub -h 127.0.0.1 -t lora/bridge/test -v -C 1 -W 20 &
+docker compose exec -T mqtt mosquitto_pub -h 179.197.88.129 -t lora/bridge/test -m OK
+# Debe imprimir: lora/bridge/test OK
+```
+
+### Verificación del dominio
+
+```bash
+docker compose ps
+curl -I http://sancamilo.joastream.com/          # 200 OK, Server: nginx
+curl -s http://sancamilo.joastream.com/api/v1/devices | head -c 200
+```
+
+### Puntos a tener en cuenta
+
+- El firmware del gateway sigue configurado para publicar en **`179.197.88.129`** (`ECO_MQTT_SERVER`). El puente hace innecesario cambiarlo; si se cambia al IP nuevo, el principal dejaría de recibir telemetría.
+- La whitelist de `N4` se gestiona en el **portal del gateway**, no aquí. Autorízala allí para que el puente tenga algo que reenviar.
+- Esta VPS tiene su **propia base de datos**: se actualiza en vivo vía MQTT, pero no hay replicación PostgreSQL bidireccional. Si restauras un dump viejo, perderás las telemetrías nuevas de este sitio.
+- El dominio es DNS only: no hay certificado TLS. Para HTTPS, añadir un proxy con Certbot y actualizar `REACT_APP_WS_URL` / rebuild del frontend si corresponde.
 
 ---
 

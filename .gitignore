@@ -87,3 +87,7 @@ build/
 
 # --- Copias de seguridad locales (no subir a Git) ---
 BACKUP_VPS_*/
+
+# --- Override local del VPS redundante (puente MQTT) ---
+docker-compose.override.yml
+mosquitto/mosquitto.redundant.conf
